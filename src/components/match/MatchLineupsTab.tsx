@@ -74,12 +74,27 @@ export const MatchLineupsTab: React.FC<MatchLineupsTabProps> = ({
                     {t.teamName || `Đội ${idx + 1}`}
                   </Text>
                   <Text style={styles.teamTabFormation}>Sơ đồ: {t.formation || 'N/A'}</Text>
+                  {t.coachName ? (
+                    <Text style={styles.teamTabCoach} numberOfLines={1}>
+                      HLV: {t.coachName}
+                    </Text>
+                  ) : null}
                 </TouchableOpacity>
               );
             })}
           </View>
 
-          {activeTeam.coachName && <Text style={styles.coach}>HLV: {activeTeam.coachName}</Text>}
+          {activeTeam.coachName ? (
+            <View style={styles.coachBanner}>
+              <View style={styles.coachBadge}>
+                <AppIcon name="user" size={12} color="#00E676" />
+                <Text style={styles.coachBadgeText}>HLV trưởng</Text>
+              </View>
+              <Text style={styles.coachNameText} numberOfLines={1}>
+                {activeTeam.coachName}
+              </Text>
+            </View>
+          ) : null}
 
           <TacticalPitchView
             teamName={activeTeam.teamName}
@@ -117,10 +132,19 @@ export const MatchLineupsTab: React.FC<MatchLineupsTabProps> = ({
             style={[styles.block, idx === resolvedLineups.length - 1 && styles.lastBlock]}
           >
             <View style={styles.header}>
-              <Text style={styles.teamName}>{team.teamName}</Text>
+              <View style={{ flex: 1, paddingRight: 8 }}>
+                <Text style={styles.teamName}>{team.teamName}</Text>
+                {team.coachName ? (
+                  <View style={styles.listCoachRow}>
+                    <AppIcon name="user" size={11} color="#00E676" />
+                    <Text style={styles.listCoachText} numberOfLines={1}>
+                      HLV: {team.coachName}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
               <Text style={styles.formation}>Sơ đồ: {team.formation || 'N/A'}</Text>
             </View>
-            {team.coachName && <Text style={styles.coach}>HLV: {team.coachName}</Text>}
 
             <Text style={styles.subHeader}>Đội hình chính ({team.startXI.length})</Text>
             {team.startXI.map((entry, pIdx) => (
@@ -196,6 +220,52 @@ const styles = StyleSheet.create({
   },
   teamTabName: { color: '#CBD5E1', fontSize: 13, fontWeight: '700' },
   teamTabFormation: { color: '#94A3B8', fontSize: 11, fontWeight: '600', marginTop: 2 },
+  teamTabCoach: { color: '#888', fontSize: 10.5, fontWeight: '500', marginTop: 2 },
+  coachBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#161616',
+    borderWidth: 1,
+    borderColor: '#262626',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginBottom: 8,
+  },
+  coachBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(0, 230, 118, 0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(0, 230, 118, 0.25)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  coachBadgeText: {
+    color: '#00E676',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  coachNameText: {
+    color: '#F1F5F9',
+    fontSize: 12.5,
+    fontWeight: '700',
+    flex: 1,
+  },
+  listCoachRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 3,
+  },
+  listCoachText: {
+    color: '#94A3B8',
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
   pitchHint: { color: '#64748B', fontSize: 10.5, textAlign: 'center', marginTop: 8 },
   benchSection: { marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#262626' },
   emptyText: { color: '#777', fontSize: 13, textAlign: 'center', paddingVertical: 12 },

@@ -1,5 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import {
+  ActivityIndicator,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppIcon } from '../components/common/AppIcon';
 import { PlayerCompareTab } from '../components/player/PlayerCompareTab';
@@ -8,17 +15,29 @@ import { PlayerOverviewTab } from '../components/player/PlayerOverviewTab';
 import { usePlayerAnalytics } from '../hooks/usePlayerAnalytics';
 import { resolveOfficialPlayerPosition } from '../services/clubStatsService';
 import { fetchAllPlayersAnalyticsPool } from '../services/playerPoolService';
+import { PlayerIdSource } from '../services/playerService';
 import { Match } from '../types/football';
 import { PlayerAnalyticsProfile } from '../types/playerAnalytics';
 import { findSimilarPlayers } from '../utils/playerInsights';
 import { normalizePositionCode, PlayerPositionCode } from '../utils/playerPosition';
+import { MarketValueInfo } from '../utils/playerProfileHelper';
 import { sharePlayerAnalyticsReport } from '../utils/shareReport';
 
-interface PlayerDetailProps {
+export interface PlayerDetailProps {
+  playerId?: number | string;
+  idSource?: PlayerIdSource;
   playerName: string;
   teamName: string;
   number?: number;
   pos?: string;
+  photoUrl?: string;
+  nationality?: string;
+  age?: number;
+  height?: string;
+  teamLogoUrl?: string;
+  dateOfBirth?: string;
+  preferredFoot?: string;
+  marketValue?: MarketValueInfo;
   allMatches: Match[];
   onBack: () => void;
 }
@@ -26,10 +45,20 @@ interface PlayerDetailProps {
 type PlayerTab = 'OVERVIEW' | 'COMPARE' | 'SIMILAR';
 
 export const PlayerDetailScreen: React.FC<PlayerDetailProps> = ({
+  playerId,
+  idSource,
   playerName,
   teamName,
   number = 0,
   pos = 'CM',
+  photoUrl,
+  nationality,
+  age,
+  height,
+  teamLogoUrl,
+  dateOfBirth,
+  preferredFoot,
+  marketValue,
   allMatches,
   onBack,
 }) => {
@@ -52,21 +81,49 @@ export const PlayerDetailScreen: React.FC<PlayerDetailProps> = ({
 
   const effectivePos = officialPos || normalizePositionCode(pos);
 
-  const { profile, summary, loading } = usePlayerAnalytics({
+  const extraMeta = useMemo(
+    () => ({
+      photoUrl,
+      nationality,
+      age,
+      height,
+      teamLogoUrl,
+      dateOfBirth,
+      preferredFoot,
+      marketValue,
+    }),
+    [
+      photoUrl,
+      nationality,
+      age,
+      height,
+      teamLogoUrl,
+      dateOfBirth,
+      preferredFoot,
+      marketValue,
+    ]
+  );
+
+  const { profile, summary, loading, error, refetch } = usePlayerAnalytics({
     playerName,
     teamName,
     number,
     pos: effectivePos,
     allMatches,
+    playerId,
+    idSource,
+    extraMeta,
   });
 
   const resolvedProfile: PlayerAnalyticsProfile = useMemo(
     () => ({
       ...profile,
+      name: summary?.fullName || profile.name || playerName,
       pos: officialPos || normalizePositionCode(profile.pos || pos),
-      number: profile.number || number,
+      number: summary?.number || profile.number || number,
+      teamName: summary?.teamName || profile.teamName || teamName,
     }),
-    [profile, officialPos, pos, number]
+    [profile, summary, officialPos, pos, number, playerName, teamName]
   );
 
   useEffect(() => {
@@ -110,12 +167,13 @@ export const PlayerDetailScreen: React.FC<PlayerDetailProps> = ({
         <PlayerHeroHeader
           name={resolvedProfile.name}
           teamName={resolvedProfile.teamName}
+          teamLogoUrl={summary?.teamLogoUrl || teamLogoUrl}
           number={resolvedProfile.number}
           pos={resolvedProfile.pos}
-          nationality={summary?.nationality}
-          age={summary?.age}
-          height={summary?.height}
-          photoUrl={summary?.photoUrl}
+          nationality={summary?.nationality || nationality}
+          age={summary?.age != null ? summary.age : age}
+          height={summary?.height || height}
+          photoUrl={summary?.photoUrl || photoUrl}
         />
 
         <View style={styles.tabBar}>
@@ -137,10 +195,34 @@ export const PlayerDetailScreen: React.FC<PlayerDetailProps> = ({
           })}
         </View>
 
-        {loading ? (
-          <ActivityIndicator size="small" color="#00E676" style={{ marginTop: 24 }} />
+        {loading && !summary ? (
+          <View style={styles.loadingBox}>
+            <ActivityIndicator size="large" color="#00E676" />
+            <Text style={styles.loadingText}>Đang tải thông tin hồ sơ cầu thủ...</Text>
+          </View>
+        ) : error && !summary ? (
+          <View style={styles.errorBox}>
+            <AppIcon name="alert" size={24} color="#FF5252" />
+            <Text style={styles.errorText}>{error}</Text>
+            <TouchableOpacity style={styles.retryBtn} onPress={refetch}>
+              <Text style={styles.retryText}>Thử lại</Text>
+            </TouchableOpacity>
+          </View>
         ) : activeTab === 'OVERVIEW' ? (
-          <PlayerOverviewTab profile={resolvedProfile} recentMatches={summary?.recentMatches} />
+          <PlayerOverviewTab
+            profile={resolvedProfile}
+            recentMatches={summary?.recentMatches}
+            personalInfo={{
+              nationality: summary?.nationality || nationality,
+              dateOfBirth: summary?.dateOfBirth || dateOfBirth,
+              age: summary?.age != null ? summary.age : age,
+              height: summary?.height || height,
+              preferredFoot: summary?.preferredFoot || preferredFoot,
+              currentTeamName: summary?.teamName || teamName,
+              currentTeamLogoUrl: summary?.teamLogoUrl || teamLogoUrl,
+              marketValue: summary?.marketValue || marketValue,
+            }}
+          />
         ) : activeTab === 'COMPARE' ? (
           <PlayerCompareTab
             primary={resolvedProfile}
@@ -212,6 +294,45 @@ const styles = StyleSheet.create({
   activeTabBtn: { backgroundColor: '#282828' },
   tabText: { fontSize: 12, color: '#777', fontWeight: '600' },
   activeTabText: { color: '#00E676', fontWeight: '700' },
+  loadingBox: {
+    paddingVertical: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+  },
+  loadingText: {
+    color: '#888',
+    fontSize: 13,
+  },
+  errorBox: {
+    padding: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    backgroundColor: '#1A1A1A',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#262626',
+    marginTop: 12,
+  },
+  errorText: {
+    color: '#CBD5E1',
+    fontSize: 13,
+    textAlign: 'center',
+  },
+  retryBtn: {
+    backgroundColor: '#222826',
+    borderWidth: 1,
+    borderColor: '#00E676',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  retryText: {
+    color: '#00E676',
+    fontSize: 13,
+    fontWeight: '700',
+  },
   card: {
     backgroundColor: '#1A1A1A',
     borderRadius: 12,

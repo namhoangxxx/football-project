@@ -9,11 +9,14 @@ import {
   View,
 } from 'react-native';
 import { ClubPlayerItem, fetchClubSquadFromLineups } from '../../services/clubStatsService';
+import { PlayerIdSource } from '../../services/playerService';
 import { Match } from '../../types/football';
 import { PlayerPositionCode, POS_META, POS_ORDER, PositionGroup } from '../../utils/playerPosition';
+import { MarketValueInfo } from '../../utils/playerProfileHelper';
 
 export interface SelectedPlayerPayload {
-  id: number;
+  id: number | string;
+  idSource?: PlayerIdSource;
   name: string;
   number: number;
   pos: PlayerPositionCode;
@@ -21,6 +24,11 @@ export interface SelectedPlayerPayload {
   photoUrl?: string;
   nationality?: string;
   age?: number;
+  height?: string;
+  teamLogoUrl?: string;
+  dateOfBirth?: string;
+  preferredFoot?: string;
+  marketValue?: MarketValueInfo;
 }
 
 interface ClubSquadTabProps {
@@ -128,6 +136,7 @@ export const ClubSquadTab: React.FC<ClubSquadTabProps> = ({
               onPress={() =>
                 onSelectPlayer({
                   id: item.id,
+                  idSource: 'ESPN',
                   name: item.name,
                   number: item.number,
                   pos: item.pos,
