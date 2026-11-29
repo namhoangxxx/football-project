@@ -27,7 +27,11 @@ export interface LineupPlayer {
     number: number;
     pos: string;
     grid?: string | null;
+    subbed_in?: boolean;
+    subbed_out?: boolean;
+    rating?: number | null;
   };
+  rating?: number | null;
 }
 
 export interface TeamLineup {
