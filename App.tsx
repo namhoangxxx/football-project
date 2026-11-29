@@ -20,6 +20,7 @@ import { LEAGUE_FILTERS } from './src/constants/leagues';
 import { ClubDetailScreen } from './src/screens/ClubDetailScreen';
 import { MatchDetailScreen } from './src/screens/MatchDetailScreen';
 import { PlayerDetailScreen } from './src/screens/PlayerDetailScreen';
+import { PlayersScreen } from './src/screens/PlayersScreen';
 import { StandingsScreen } from './src/screens/StandingsScreen';
 import { fetchMatchesFromSupabase } from './src/services/footballApi';
 import { Match } from './src/types/football';
@@ -146,10 +147,20 @@ export default function App() {
     if (selectedPlayer) {
       return (
         <PlayerDetailScreen
+          playerId={selectedPlayer.id}
+          idSource={selectedPlayer.idSource}
           playerName={selectedPlayer.name}
           teamName={selectedPlayer.teamName}
           number={selectedPlayer.number}
           pos={selectedPlayer.pos}
+          photoUrl={selectedPlayer.photoUrl}
+          nationality={selectedPlayer.nationality}
+          age={selectedPlayer.age}
+          height={selectedPlayer.height}
+          teamLogoUrl={selectedPlayer.teamLogoUrl}
+          dateOfBirth={selectedPlayer.dateOfBirth}
+          preferredFoot={selectedPlayer.preferredFoot}
+          marketValue={selectedPlayer.marketValue}
           allMatches={matches}
           onBack={() => setSelectedPlayer(null)}
         />
@@ -210,6 +221,10 @@ export default function App() {
               setSelectedClub({ teamId, teamName, logoUrl })
             }
           />
+        ) : activeTab === 'PLAYERS' ? (
+          <PlayersScreen
+            onSelectPlayer={(player) => setSelectedPlayer(player)}
+          />
         ) : (
           <>
             <MatchFilterBar
@@ -253,6 +268,7 @@ export default function App() {
               setPlayerSearchOpen(false);
               setSelectedPlayer({
                 id: Number(String(p.id).replace(/\D/g, '')) || 0,
+                idSource: 'ESPN',
                 name: p.name,
                 teamName: p.teamName,
                 number: p.number,

@@ -1,9 +1,12 @@
-import { SUPABASE_HEADERS, SUPABASE_URL } from '../config/supabase';
+import { FOOTBALL_DATA_API_KEY, SUPABASE_HEADERS, SUPABASE_URL } from '../config/supabase';
 import { Match } from '../types/football';
 import { MatchEventItem, TeamLineup } from '../types/matchDetail';
 import { normalizePositionCode, PlayerPositionCode } from '../utils/playerPosition';
+import { MarketValueInfo } from '../utils/playerProfileHelper';
 import { isSameClubName, isSamePlayerName, normalizeSearchText } from '../utils/textNormalize';
 import { getFullSeasonMatches } from './seasonHistoryService';
+
+export type PlayerIdSource = 'ESPN' | 'FOOTBALL_DATA' | 'INTERNAL';
 
 export interface PlayerMatchHistoryItem {
   eventId: string | number;
@@ -16,12 +19,18 @@ export interface PlayerMatchHistoryItem {
 
 export interface PlayerProfileSummary {
   name: string;
+  fullName?: string;
   number: number;
   pos: PlayerPositionCode;
   teamName: string;
+  teamLogoUrl?: string;
   nationality?: string;
+  dateOfBirth?: string;
   age?: number;
   height?: string;
+  heightCm?: number | string;
+  preferredFoot?: string;
+  marketValue?: MarketValueInfo;
   photoUrl?: string;
   starts: number;
   subAppearances: number;
@@ -30,6 +39,8 @@ export interface PlayerProfileSummary {
   yellowCards: number;
   redCards: number;
   recentMatches: PlayerMatchHistoryItem[];
+  sourceId?: number | string;
+  idSource?: PlayerIdSource;
 }
 
 interface PlayerSummaryRow {
@@ -64,12 +75,27 @@ const isSubRole = (raw?: string): boolean => {
   return !s || s === 'SUB' || s === 'SUBSTITUTE' || s === 'BENCH';
 };
 
+const fetchWithTimeout = async (
+  url: string,
+  options?: RequestInit,
+  timeoutMs = 4000
+): Promise<Response> => {
+  const controller = new AbortController();
+  const id = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...options, signal: controller.signal });
+    return res;
+  } finally {
+    clearTimeout(id);
+  }
+};
+
 async function queryPlayerRecords(
   relation: 'player_season_summary_view' | 'players',
   trimmedName: string,
   normTargetName: string
 ): Promise<PlayerSummaryRow[] | null> {
-  const exactRes = await fetch(
+  const exactRes = await fetchWithTimeout(
     `${SUPABASE_URL}/rest/v1/${relation}?name=ilike.${encodeURIComponent(trimmedName)}&select=*&limit=10`,
     { headers: SUPABASE_HEADERS }
   );
@@ -85,7 +111,7 @@ async function queryPlayerRecords(
 
   const tokens = trimmedName.split(/\s+/).filter((t) => t.length >= 3);
   const searchToken = tokens[tokens.length - 1] || trimmedName;
-  const fuzzyRes = await fetch(
+  const fuzzyRes = await fetchWithTimeout(
     `${SUPABASE_URL}/rest/v1/${relation}?name=ilike.${encodeURIComponent(`%${searchToken}%`)}&select=*&limit=30`,
     { headers: SUPABASE_HEADERS }
   );
@@ -159,10 +185,10 @@ async function aggregateFromClubLineupsAndEvents(
 
   const idList = eventIds.join(',');
   const [lRes, eRes] = await Promise.all([
-    fetch(`${SUPABASE_URL}/rest/v1/match_lineups?event_id=in.(${idList})&select=event_id,lineups`, {
+    fetchWithTimeout(`${SUPABASE_URL}/rest/v1/match_lineups?event_id=in.(${idList})&select=event_id,lineups`, {
       headers: SUPABASE_HEADERS,
     }),
-    fetch(`${SUPABASE_URL}/rest/v1/match_events?event_id=in.(${idList})&select=event_id,events`, {
+    fetchWithTimeout(`${SUPABASE_URL}/rest/v1/match_events?event_id=in.(${idList})&select=event_id,events`, {
       headers: SUPABASE_HEADERS,
     }),
   ]);
@@ -278,17 +304,35 @@ export const fetchPlayerProfileSummary = async (
   teamName: string,
   allMatches: Match[],
   fallbackNumber = 0,
-  fallbackPos: PlayerPositionCode = 'CM'
+  fallbackPos: PlayerPositionCode = 'CM',
+  playerId?: number | string,
+  idSource?: PlayerIdSource,
+  extraMeta?: {
+    photoUrl?: string;
+    nationality?: string;
+    age?: number;
+    height?: string;
+    teamLogoUrl?: string;
+    dateOfBirth?: string;
+    preferredFoot?: string;
+    marketValue?: MarketValueInfo;
+  }
 ): Promise<PlayerProfileSummary> => {
   let detectedNumber = fallbackNumber;
   let detectedPos = fallbackPos;
   let hasOfficialPos = false;
-  let nationality: string | undefined;
-  let age: number | undefined;
-  let height: string | undefined;
-  let photoUrl: string | undefined;
-  let playerId: number | null = null;
+  let fullName: string | undefined = undefined;
+  let nationality: string | undefined = extraMeta?.nationality;
+  let dateOfBirth: string | undefined = extraMeta?.dateOfBirth;
+  let age: number | undefined = extraMeta?.age;
+  let height: string | undefined = extraMeta?.height;
+  let preferredFoot: string | undefined = extraMeta?.preferredFoot;
+  let marketValue: MarketValueInfo | undefined = extraMeta?.marketValue;
+  let photoUrl: string | undefined = extraMeta?.photoUrl;
+  let teamLogoUrl: string | undefined = extraMeta?.teamLogoUrl;
   let resolvedTeamName = teamName;
+  let resolvedPlayerId: number | null =
+    playerId != null && !isNaN(Number(playerId)) ? Number(playerId) : null;
 
   let starts = 0;
   let subAppearances = 0;
@@ -298,13 +342,74 @@ export const fetchPlayerProfileSummary = async (
   let redCards = 0;
   let recentMatches: PlayerMatchHistoryItem[] = [];
 
+  // Tự động tìm logo CLB từ danh sách trận đấu nếu chưa có
+  if (!teamLogoUrl) {
+    const matchWithLogo = allMatches.find(
+      (m) =>
+        (isSameClubName(m.home_team, teamName) && m.home_icon) ||
+        (isSameClubName(m.away_team, teamName) && m.away_icon)
+    );
+    if (matchWithLogo) {
+      teamLogoUrl = isSameClubName(matchWithLogo.home_team, teamName)
+        ? matchWithLogo.home_icon || undefined
+        : matchWithLogo.away_icon || undefined;
+    }
+  }
+
   try {
     const trimmedName = playerName.trim();
     const normTargetName = normalizeSearchText(trimmedName);
     const seasonMatches = await getFullSeasonMatches(allMatches);
 
-    if (trimmedName) {
-      let usedSummaryView = true;
+    // 1. Nếu nguồn là FOOTBALL_DATA và có playerId
+    if (idSource === 'FOOTBALL_DATA' && resolvedPlayerId) {
+      try {
+        const fdRes = await fetchWithTimeout(
+          `https://api.football-data.org/v4/persons/${resolvedPlayerId}`,
+          { headers: { 'X-Auth-Token': FOOTBALL_DATA_API_KEY } }
+        );
+        if (fdRes.ok) {
+          const pData = await fdRes.json();
+          if (pData) {
+            fullName = pData.name || fullName;
+            if (pData.dateOfBirth) dateOfBirth = pData.dateOfBirth;
+            if (pData.nationality) nationality = pData.nationality;
+            if (pData.shirtNumber) detectedNumber = Number(pData.shirtNumber) || detectedNumber;
+            if (pData.position || pData.section) {
+              detectedPos = normalizePositionCode(pData.position || pData.section);
+              hasOfficialPos = true;
+            }
+            if (pData.currentTeam) {
+              resolvedTeamName =
+                pData.currentTeam.shortName || pData.currentTeam.name || resolvedTeamName;
+              if (pData.currentTeam.crest) {
+                teamLogoUrl = pData.currentTeam.crest;
+              }
+            }
+          }
+        }
+      } catch {
+        // Tiếp tục tra cứu Supabase nếu gọi API Football-Data thất bại
+      }
+    }
+
+    // 2. Tra cứu bằng ESPN ID trực tiếp trên Supabase nếu idSource là ESPN
+    let matchedPlayerRow: PlayerSummaryRow | null = null;
+    if (idSource === 'ESPN' && resolvedPlayerId) {
+      const pRes = await fetchWithTimeout(
+        `${SUPABASE_URL}/rest/v1/players?player_id=eq.${resolvedPlayerId}&select=*&limit=1`,
+        { headers: SUPABASE_HEADERS }
+      );
+      if (pRes.ok) {
+        const rows: PlayerSummaryRow[] = await pRes.json();
+        if (rows.length > 0) {
+          matchedPlayerRow = rows[0];
+        }
+      }
+    }
+
+    // 3. Nếu chưa tìm được qua ID, tra cứu theo tên và đối chiếu CLB
+    if (!matchedPlayerRow && trimmedName) {
       let rows = await queryPlayerRecords(
         'player_season_summary_view',
         trimmedName,
@@ -312,100 +417,109 @@ export const fetchPlayerProfileSummary = async (
       );
 
       if (rows === null) {
-        usedSummaryView = false;
         rows = (await queryPlayerRecords('players', trimmedName, normTargetName)) || [];
       }
 
       if (rows.length > 0) {
-        const matchedByClub = rows.find((r) => isSameClubName(r.team_name ?? undefined, teamName));
-        const p = matchedByClub || (rows.length === 1 ? rows[0] : null);
+        matchedPlayerRow =
+          rows.find((r) => isSameClubName(r.team_name ?? undefined, teamName)) ||
+          rows.find((r) => isSameClubName(r.team_name ?? undefined, resolvedTeamName)) ||
+          (rows.length === 1 ? rows[0] : null);
+      }
+    }
 
-        if (p) {
-          playerId = Number(p.player_id);
-          resolvedTeamName = p.team_name || teamName;
-          detectedNumber = Number(p.jersey_number) || detectedNumber;
-          if (p.position_code) {
-            detectedPos = normalizePositionCode(p.position_code);
-            hasOfficialPos = true;
-          }
-          nationality = p.nationality || undefined;
-          age = p.age || undefined;
-          height = p.height || undefined;
-          photoUrl = p.photo_url || undefined;
+    // Ánh xạ dữ liệu từ hàng cầu thủ tìm được trong DB
+    if (matchedPlayerRow) {
+      const p = matchedPlayerRow;
+      resolvedPlayerId = Number(p.player_id) || resolvedPlayerId;
+      resolvedTeamName = p.team_name || resolvedTeamName;
+      detectedNumber = Number(p.jersey_number) || detectedNumber;
+      if (p.position_code) {
+        detectedPos = normalizePositionCode(p.position_code);
+        hasOfficialPos = true;
+      }
+      if (!nationality && p.nationality) nationality = p.nationality;
+      if (age == null && p.age != null) age = p.age;
+      if (!height && p.height) height = p.height;
+      if (!photoUrl && p.photo_url) photoUrl = p.photo_url;
 
-          if (usedSummaryView) {
-            starts = Number(p.starts) || 0;
-            subAppearances = Number(p.sub_appearances) || 0;
-            goals = Number(p.goals) || 0;
-            assists = Number(p.assists) || 0;
-            yellowCards = Number(p.yellow_cards) || 0;
-            redCards = Number(p.red_cards) || 0;
-          }
+      starts = Number(p.starts) || 0;
+      subAppearances = Number(p.sub_appearances) || 0;
+      goals = Number(p.goals) || 0;
+      assists = Number(p.assists) || 0;
+      yellowCards = Number(p.yellow_cards) || 0;
+      redCards = Number(p.red_cards) || 0;
 
-          if (playerId) {
-            const statsUrl = usedSummaryView
-              ? `${SUPABASE_URL}/rest/v1/player_match_stats?player_id=eq.${playerId}&select=event_id,is_starter,goals,assists&order=event_id.desc&limit=15`
-              : `${SUPABASE_URL}/rest/v1/player_match_stats?player_id=eq.${playerId}&select=event_id,is_starter,goals,assists,yellow_cards,red_cards`;
-
-            const sRes = await fetch(statsUrl, { headers: SUPABASE_HEADERS });
-            if (sRes.ok) {
-              const statRows: PlayerMatchStatRow[] = (await sRes.json()) || [];
-
-              if (!usedSummaryView) {
-                for (const st of statRows) {
-                  st.is_starter ? starts++ : subAppearances++;
-                  goals += Number(st.goals) || 0;
-                  assists += Number(st.assists) || 0;
-                  yellowCards += Number(st.yellow_cards) || 0;
-                  redCards += Number(st.red_cards) || 0;
-                }
-              }
-
-              recentMatches = buildRecentMatches(
-                statRows,
-                seasonMatches,
-                teamName,
-                resolvedTeamName
-              );
+      // Lấy lịch sử trận đấu thực tế từ player_match_stats
+      if (resolvedPlayerId) {
+        const statsUrl = `${SUPABASE_URL}/rest/v1/player_match_stats?player_id=eq.${resolvedPlayerId}&select=event_id,is_starter,goals,assists,yellow_cards,red_cards&order=event_id.desc&limit=25`;
+        const sRes = await fetchWithTimeout(statsUrl, { headers: SUPABASE_HEADERS });
+        if (sRes.ok) {
+          const statRows: PlayerMatchStatRow[] = (await sRes.json()) || [];
+          if (statRows.length > 0 && starts + subAppearances === 0) {
+            starts = 0;
+            subAppearances = 0;
+            goals = 0;
+            assists = 0;
+            yellowCards = 0;
+            redCards = 0;
+            for (const st of statRows) {
+              st.is_starter ? starts++ : subAppearances++;
+              goals += Number(st.goals) || 0;
+              assists += Number(st.assists) || 0;
+              yellowCards += Number(st.yellow_cards) || 0;
+              redCards += Number(st.red_cards) || 0;
             }
           }
-        }
-      }
-
-      if (starts + subAppearances === 0) {
-        const lineupFallback = await aggregateFromClubLineupsAndEvents(
-          trimmedName,
-          resolvedTeamName,
-          seasonMatches,
-          detectedNumber,
-          detectedPos,
-          hasOfficialPos
-        );
-        if (lineupFallback) {
-          detectedNumber = lineupFallback.number;
-          detectedPos = lineupFallback.pos;
-          starts = lineupFallback.starts;
-          subAppearances = lineupFallback.subAppearances;
-          goals = lineupFallback.goals;
-          assists = lineupFallback.assists;
-          yellowCards = lineupFallback.yellowCards;
-          redCards = lineupFallback.redCards;
-          recentMatches = lineupFallback.recentMatches;
+          recentMatches = buildRecentMatches(
+            statRows,
+            seasonMatches,
+            teamName,
+            resolvedTeamName
+          );
         }
       }
     }
+
+    // 4. Dự phòng qua danh sách trận đấu và đội hình nếu DB chưa có chỉ số
+    if (starts + subAppearances === 0 && trimmedName) {
+      const lineupFallback = await aggregateFromClubLineupsAndEvents(
+        trimmedName,
+        resolvedTeamName,
+        seasonMatches,
+        detectedNumber,
+        detectedPos,
+        hasOfficialPos
+      );
+      if (lineupFallback) {
+        detectedNumber = lineupFallback.number;
+        detectedPos = lineupFallback.pos;
+        starts = lineupFallback.starts;
+        subAppearances = lineupFallback.subAppearances;
+        goals = lineupFallback.goals;
+        assists = lineupFallback.assists;
+        yellowCards = lineupFallback.yellowCards;
+        redCards = lineupFallback.redCards;
+        recentMatches = lineupFallback.recentMatches;
+      }
+    }
   } catch {
-    // Giữ giá trị mặc định nếu lỗi mạng
+    // Giữ giá trị mặc định nếu có ngoại lệ mạng
   }
 
   return {
     name: playerName,
+    fullName: fullName || playerName,
     number: detectedNumber,
     pos: detectedPos,
-    teamName,
+    teamName: resolvedTeamName,
+    teamLogoUrl,
     nationality,
+    dateOfBirth,
     age,
     height,
+    preferredFoot,
+    marketValue,
     photoUrl,
     starts,
     subAppearances,
@@ -414,5 +528,7 @@ export const fetchPlayerProfileSummary = async (
     yellowCards,
     redCards,
     recentMatches,
+    sourceId: resolvedPlayerId || undefined,
+    idSource,
   };
 };
