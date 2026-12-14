@@ -1,5 +1,6 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { fetchClubMatchesFromSupabase } from '../../services/footballApi';
 import { evaluatePreMatchAudit } from '../../services/prediction/backtestEngine';
 import { formatHandicapLabel } from '../../services/prediction/dixonColes';
 import { Match } from '../../types/football';
@@ -19,10 +20,44 @@ export const PostMatchAuditCard: React.FC<PostMatchAuditCardProps> = ({
   match,
   allMatches,
 }) => {
+  const [extraMatches, setExtraMatches] = useState<Match[]>([]);
+
+  const mergedMatches = useMemo(() => {
+    if (extraMatches.length === 0) return allMatches;
+    const map = new Map<string, Match>();
+    for (const m of allMatches) {
+      map.set(String(m.event_id || m.id), m);
+    }
+    for (const m of extraMatches) {
+      map.set(String(m.event_id || m.id), m);
+    }
+    return Array.from(map.values());
+  }, [allMatches, extraMatches]);
+
   const audit = useMemo(
-    () => evaluatePreMatchAudit(match, allMatches),
-    [match, allMatches]
+    () => evaluatePreMatchAudit(match, mergedMatches),
+    [match, mergedMatches]
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    if (audit) return;
+
+    const loadTeamHistory = async () => {
+      const [homeHistory, awayHistory] = await Promise.all([
+        fetchClubMatchesFromSupabase(Number(match.home_team_id) || 0, match.home_team),
+        fetchClubMatchesFromSupabase(Number(match.away_team_id) || 0, match.away_team),
+      ]);
+      if (!cancelled && (homeHistory.length > 0 || awayHistory.length > 0)) {
+        setExtraMatches([...homeHistory, ...awayHistory]);
+      }
+    };
+
+    loadTeamHistory();
+    return () => {
+      cancelled = true;
+    };
+  }, [audit, match.event_id, match.home_team_id, match.away_team_id, match.home_team, match.away_team]);
 
   if (!audit) return null;
 

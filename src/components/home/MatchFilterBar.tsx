@@ -15,6 +15,7 @@ interface MatchFilterBarProps {
   onChangeSearch: (text: string) => void;
   selectedLeague: string;
   onSelectLeague: (leagueKey: string) => void;
+  favoriteCount?: number;
 }
 
 export const MatchFilterBar: React.FC<MatchFilterBarProps> = ({
@@ -22,7 +23,11 @@ export const MatchFilterBar: React.FC<MatchFilterBarProps> = ({
   onChangeSearch,
   selectedLeague,
   onSelectLeague,
+  favoriteCount = 0,
 }) => {
+  const isFavActive = selectedLeague === 'FAVORITES';
+  const otherLeagues = LEAGUE_FILTERS.filter((lg) => lg.key !== 'ALL');
+
   return (
     <>
       <View style={styles.searchWrapper}>
@@ -47,7 +52,36 @@ export const MatchFilterBar: React.FC<MatchFilterBarProps> = ({
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.leagueScrollContent}
         >
-          {LEAGUE_FILTERS.map((lg) => {
+          <TouchableOpacity
+            style={[styles.leagueChip, selectedLeague === 'ALL' && styles.activeLeagueChip]}
+            onPress={() => onSelectLeague('ALL')}
+          >
+            <Text
+              style={[
+                styles.leagueChipText,
+                selectedLeague === 'ALL' && styles.activeLeagueChipText,
+              ]}
+            >
+              Tất cả
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.leagueChip, isFavActive && styles.activeFavChip]}
+            onPress={() => onSelectLeague('FAVORITES')}
+          >
+            <Text
+              style={[
+                styles.leagueChipText,
+                styles.favChipText,
+                isFavActive && styles.activeFavChipText,
+              ]}
+            >
+              ★ Yêu thích{favoriteCount > 0 ? ` (${favoriteCount})` : ''}
+            </Text>
+          </TouchableOpacity>
+
+          {otherLeagues.map((lg) => {
             const isActive = selectedLeague === lg.key;
             return (
               <TouchableOpacity
@@ -94,6 +128,9 @@ const styles = StyleSheet.create({
     borderColor: '#282828',
   },
   activeLeagueChip: { backgroundColor: '#00E676', borderColor: '#00E676' },
+  activeFavChip: { backgroundColor: '#FACC15', borderColor: '#FACC15' },
   leagueChipText: { color: '#999999', fontSize: 11.5, fontWeight: '600' },
+  favChipText: { color: '#FACC15' },
   activeLeagueChipText: { color: '#121212', fontWeight: '700' },
+  activeFavChipText: { color: '#121212', fontWeight: '700' },
 });

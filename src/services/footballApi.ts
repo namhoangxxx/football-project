@@ -11,11 +11,11 @@ export const fetchMatchesWithStatus = async (): Promise<MatchesFetchResult> => {
   try {
     const [activeRes, finishedRes] = await Promise.all([
       fetch(
-        `${SUPABASE_URL}/rest/v1/matches?status=neq.FINISHED&order=match_time.asc&limit=120`,
+        `${SUPABASE_URL}/rest/v1/matches?status=neq.FINISHED&order=match_time.asc&limit=150`,
         { method: 'GET', headers: SUPABASE_HEADERS }
       ),
       fetch(
-        `${SUPABASE_URL}/rest/v1/matches?status=eq.FINISHED&order=match_time.desc&limit=120`,
+        `${SUPABASE_URL}/rest/v1/matches?status=eq.FINISHED&order=match_time.desc&limit=1000`,
         { method: 'GET', headers: SUPABASE_HEADERS }
       ),
     ]);

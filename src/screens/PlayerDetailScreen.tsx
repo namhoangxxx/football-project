@@ -3,6 +3,7 @@ import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppIcon } from '../components/common/AppIcon';
 import { PlayerCompareTab } from '../components/player/PlayerCompareTab';
+import { PlayerFollowButton } from '../components/player/PlayerFollowButton';
 import { PlayerHeroHeader } from '../components/player/PlayerHeroHeader';
 import { PlayerOverviewTab } from '../components/player/PlayerOverviewTab';
 import { usePlayerAnalytics } from '../hooks/usePlayerAnalytics';
@@ -21,6 +22,7 @@ interface PlayerDetailProps {
   pos?: string;
   allMatches: Match[];
   onBack: () => void;
+  onRequireAuth?: () => void;
 }
 
 type PlayerTab = 'OVERVIEW' | 'COMPARE' | 'SIMILAR';
@@ -32,6 +34,7 @@ export const PlayerDetailScreen: React.FC<PlayerDetailProps> = ({
   pos = 'CM',
   allMatches,
   onBack,
+  onRequireAuth,
 }) => {
   const [activeTab, setActiveTab] = useState<PlayerTab>('OVERVIEW');
   const [compareTargetId, setCompareTargetId] = useState<string>('');
@@ -96,14 +99,25 @@ export const PlayerDetailScreen: React.FC<PlayerDetailProps> = ({
           <AppIcon name="back" size={18} color="#00E676" />
           <Text style={styles.backText}>Quay lại</Text>
         </TouchableOpacity>
-        <Text style={styles.headerTitle} numberOfLines={1}>Hồ sơ Cầu thủ</Text>
-        <TouchableOpacity
-          style={styles.shareBtn}
-          activeOpacity={0.75}
-          onPress={() => sharePlayerAnalyticsReport(resolvedProfile)}
-        >
-          <AppIcon name="zap" size={16} color="#38BDF8" />
-        </TouchableOpacity>
+
+        <Text style={styles.headerTitle} numberOfLines={1}>
+          Hồ sơ Cầu thủ
+        </Text>
+
+        <View style={styles.rightActions}>
+          <PlayerFollowButton
+            playerName={resolvedProfile.name}
+            teamName={resolvedProfile.teamName}
+            onRequireAuth={onRequireAuth}
+          />
+          <TouchableOpacity
+            style={styles.shareBtn}
+            activeOpacity={0.75}
+            onPress={() => sharePlayerAnalyticsReport(resolvedProfile)}
+          >
+            <AppIcon name="zap" size={16} color="#38BDF8" />
+          </TouchableOpacity>
+        </View>
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent}>
@@ -194,10 +208,17 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#242424',
   },
-  backBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, width: 72 },
+  backBtn: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   backText: { fontSize: 14, color: '#00E676', fontWeight: '600' },
-  headerTitle: { fontSize: 15, fontWeight: '700', color: '#FFFFFF', flex: 1, textAlign: 'center' },
-  shareBtn: { width: 72, alignItems: 'flex-end' },
+  headerTitle: {
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    flex: 1,
+    marginLeft: 8,
+  },
+  rightActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  shareBtn: { padding: 4 },
   scrollContent: { padding: 12, paddingBottom: 30 },
   tabBar: {
     flexDirection: 'row',
