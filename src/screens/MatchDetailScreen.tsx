@@ -247,6 +247,10 @@ export const MatchDetailScreen: React.FC<MatchDetailProps> = ({
           isCancelledOrPostponed={isCancelledOrPostponed}
           matchDate={matchDate}
           onSelectClub={onSelectClub}
+          events={events}
+          teamIdentities={teamIdentities}
+          lineups={lineups}
+          loading={loading}
         />
 
         {isFinishedOrLive ? (

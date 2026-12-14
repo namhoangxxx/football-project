@@ -6,6 +6,9 @@ import {
   isLiveStatus,
 } from '../../constants/matchStatus';
 import { Match } from '../../types/football';
+import { MatchEventItem, TeamLineup } from '../../types/matchDetail';
+import { MatchTeamIdentities } from '../../types/tactical';
+import { MatchHighlights } from './MatchHighlights';
 
 interface MatchScoreboardProps {
   match: Match;
@@ -13,6 +16,10 @@ interface MatchScoreboardProps {
   isCancelledOrPostponed?: boolean;
   matchDate: string;
   onSelectClub: (teamId: number, teamName: string, logoUrl?: string) => void;
+  events?: MatchEventItem[];
+  teamIdentities?: MatchTeamIdentities;
+  lineups?: TeamLineup[];
+  loading?: boolean;
 }
 
 export const MatchScoreboard: React.FC<MatchScoreboardProps> = ({
@@ -21,6 +28,10 @@ export const MatchScoreboard: React.FC<MatchScoreboardProps> = ({
   isCancelledOrPostponed,
   matchDate,
   onSelectClub,
+  events,
+  teamIdentities,
+  lineups,
+  loading,
 }) => {
   const isLive = isLiveStatus(match.status);
   const isPostponedOrCancelled =
@@ -29,72 +40,84 @@ export const MatchScoreboard: React.FC<MatchScoreboardProps> = ({
 
   return (
     <View style={styles.card}>
-      <TouchableOpacity
-        style={styles.teamCol}
-        activeOpacity={0.7}
-        onPress={() =>
-          onSelectClub(match.home_team_id, match.home_team, match.home_icon || undefined)
-        }
-      >
-        {match.home_icon ? (
-          <Image source={{ uri: match.home_icon }} style={styles.logo} />
-        ) : (
-          <View style={[styles.logo, styles.placeholder]}>
-            <Text style={styles.initial}>{(match.home_team || '?').charAt(0)}</Text>
-          </View>
-        )}
-        <Text style={styles.teamName} numberOfLines={2}>
-          {match.home_team}
-        </Text>
-      </TouchableOpacity>
+      <View style={styles.topRow}>
+        <TouchableOpacity
+          style={styles.teamCol}
+          activeOpacity={0.7}
+          onPress={() =>
+            onSelectClub(match.home_team_id, match.home_team, match.home_icon || undefined)
+          }
+        >
+          {match.home_icon ? (
+            <Image source={{ uri: match.home_icon }} style={styles.logo} />
+          ) : (
+            <View style={[styles.logo, styles.placeholder]}>
+              <Text style={styles.initial}>{(match.home_team || '?').charAt(0)}</Text>
+            </View>
+          )}
+          <Text style={styles.teamName} numberOfLines={2}>
+            {match.home_team}
+          </Text>
+        </TouchableOpacity>
 
-      <View style={styles.centerCol}>
-        {isFinishedOrLive ? (
-          <>
-            <Text style={styles.score}>
-              {match.home_score ?? 0} - {match.away_score ?? 0}
-            </Text>
-            <View style={[styles.pill, isLive && styles.livePill]}>
-              <Text style={[styles.pillText, isLive && styles.liveText]}>
-                {statusLabel}
+        <View style={styles.centerCol}>
+          {isFinishedOrLive ? (
+            <>
+              <Text style={styles.score}>
+                {match.home_score ?? 0} - {match.away_score ?? 0}
               </Text>
+              <View style={[styles.pill, isLive && styles.livePill]}>
+                <Text style={[styles.pillText, isLive && styles.liveText]}>
+                  {statusLabel}
+                </Text>
+              </View>
+            </>
+          ) : isPostponedOrCancelled ? (
+            <>
+              <View style={[styles.pill, styles.cancelledPill]}>
+                <Text style={[styles.pillText, styles.cancelledText]}>
+                  {statusLabel}
+                </Text>
+              </View>
+              {matchDate ? <Text style={styles.mutedDate}>{matchDate}</Text> : null}
+            </>
+          ) : (
+            <>
+              <Text style={styles.vs}>VS</Text>
+              <Text style={styles.date}>{matchDate}</Text>
+            </>
+          )}
+        </View>
+
+        <TouchableOpacity
+          style={styles.teamCol}
+          activeOpacity={0.7}
+          onPress={() =>
+            onSelectClub(match.away_team_id, match.away_team, match.away_icon || undefined)
+          }
+        >
+          {match.away_icon ? (
+            <Image source={{ uri: match.away_icon }} style={styles.logo} />
+          ) : (
+            <View style={[styles.logo, styles.placeholder]}>
+              <Text style={styles.initial}>{(match.away_team || '?').charAt(0)}</Text>
             </View>
-          </>
-        ) : isPostponedOrCancelled ? (
-          <>
-            <View style={[styles.pill, styles.cancelledPill]}>
-              <Text style={[styles.pillText, styles.cancelledText]}>
-                {statusLabel}
-              </Text>
-            </View>
-            {matchDate ? <Text style={styles.mutedDate}>{matchDate}</Text> : null}
-          </>
-        ) : (
-          <>
-            <Text style={styles.vs}>VS</Text>
-            <Text style={styles.date}>{matchDate}</Text>
-          </>
-        )}
+          )}
+          <Text style={styles.teamName} numberOfLines={2}>
+            {match.away_team}
+          </Text>
+        </TouchableOpacity>
       </View>
 
-      <TouchableOpacity
-        style={styles.teamCol}
-        activeOpacity={0.7}
-        onPress={() =>
-          onSelectClub(match.away_team_id, match.away_team, match.away_icon || undefined)
-        }
-      >
-        {match.away_icon ? (
-          <Image source={{ uri: match.away_icon }} style={styles.logo} />
-        ) : (
-          <View style={[styles.logo, styles.placeholder]}>
-            <Text style={styles.initial}>{(match.away_team || '?').charAt(0)}</Text>
-          </View>
-        )}
-        <Text style={styles.teamName} numberOfLines={2}>
-          {match.away_team}
-        </Text>
-      </TouchableOpacity>
+      {isFinishedOrLive ? (
+        <MatchHighlights
+          events={events}
+          teamIdentities={teamIdentities}
+          match={match}
+          lineups={lineups}
+          loading={loading}
+        />
+      ) : null}
     </View>
   );
 };
@@ -104,12 +127,15 @@ const styles = StyleSheet.create({
     backgroundColor: '#1A1A1A',
     borderRadius: 12,
     padding: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
     marginBottom: 12,
     borderWidth: 1,
     borderColor: '#262626',
+  },
+  topRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    width: '100%',
   },
   teamCol: { flex: 1, alignItems: 'center' },
   logo: { width: 46, height: 46, resizeMode: 'contain', marginBottom: 6 },

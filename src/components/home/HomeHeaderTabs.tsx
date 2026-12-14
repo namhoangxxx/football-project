@@ -2,7 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { AppIcon, IconName } from '../common/AppIcon';
 
-export type HomeTabType = 'LIVE' | 'UPCOMING' | 'FINISHED' | 'STANDINGS';
+export type HomeTabType = 'LIVE' | 'UPCOMING' | 'FINISHED' | 'STANDINGS' | 'PLAYERS';
 
 interface HomeHeaderTabsProps {
   activeTab: HomeTabType;
@@ -20,6 +20,7 @@ export const HomeHeaderTabs: React.FC<HomeHeaderTabsProps> = ({
     { key: 'UPCOMING', label: 'Sắp đá', icon: 'calendar' },
     { key: 'FINISHED', label: 'Kết quả', icon: 'check' },
     { key: 'STANDINGS', label: 'BXH', icon: 'trophy' },
+    { key: 'PLAYERS', label: 'Cầu thủ', icon: 'jersey' },
   ];
 
   return (
@@ -76,9 +77,9 @@ const styles = StyleSheet.create({
   tabContainer: {
     flexDirection: 'row',
     backgroundColor: '#1A1A1A',
-    padding: 4,
-    marginHorizontal: 12,
-    marginTop: 10,
+    padding: 3,
+    marginHorizontal: 8,
+    marginTop: 8,
     borderRadius: 10,
     borderWidth: 1,
     borderColor: '#262626',
@@ -88,11 +89,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    gap: 5,
-    paddingVertical: 8,
+    gap: 3.5,
+    paddingVertical: 7,
+    paddingHorizontal: 2,
     borderRadius: 7,
   },
   activeTab: { backgroundColor: '#282828' },
-  tabText: { fontSize: 11.5, color: '#777777', fontWeight: '600' },
+  tabText: { fontSize: 11, color: '#777777', fontWeight: '600' },
   activeTabText: { color: '#00E676', fontWeight: '700' },
 });

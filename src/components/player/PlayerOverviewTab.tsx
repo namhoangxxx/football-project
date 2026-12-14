@@ -3,16 +3,29 @@ import { StyleSheet, Text, View } from 'react-native';
 import { PlayerMatchHistoryItem } from '../../services/playerService';
 import { PlayerAnalyticsProfile } from '../../types/playerAnalytics';
 import { normalizePositionCode, POS_META } from '../../utils/playerPosition';
+import { MarketValueInfo } from '../../utils/playerProfileHelper';
 import { PlayerFormTrendChart } from './PlayerFormTrendChart';
+import { PlayerPersonalInfoCard } from './PlayerPersonalInfoCard';
 
 interface PlayerOverviewTabProps {
   profile: PlayerAnalyticsProfile;
   recentMatches?: PlayerMatchHistoryItem[];
+  personalInfo?: {
+    nationality?: string | null;
+    dateOfBirth?: string | null;
+    age?: number | null;
+    height?: string | number | null;
+    preferredFoot?: string | null;
+    currentTeamName?: string | null;
+    currentTeamLogoUrl?: string | null;
+    marketValue?: MarketValueInfo | null;
+  };
 }
 
 export const PlayerOverviewTab: React.FC<PlayerOverviewTabProps> = ({
   profile,
   recentMatches = [],
+  personalInfo,
 }) => {
   const isFormUp = profile.formDelta >= 0;
   const posCode = normalizePositionCode(profile.pos);
@@ -48,6 +61,20 @@ export const PlayerOverviewTab: React.FC<PlayerOverviewTabProps> = ({
 
   return (
     <View style={styles.wrapper}>
+      {/* Khối Thông tin cá nhân */}
+      <PlayerPersonalInfoCard
+        nationality={personalInfo?.nationality}
+        dateOfBirth={personalInfo?.dateOfBirth}
+        age={personalInfo?.age}
+        height={personalInfo?.height}
+        pos={profile.pos}
+        preferredFoot={personalInfo?.preferredFoot}
+        currentTeamName={personalInfo?.currentTeamName || profile.teamName}
+        currentTeamLogoUrl={personalInfo?.currentTeamLogoUrl}
+        marketValue={personalInfo?.marketValue}
+      />
+
+      {/* Phong độ Ngắn hạn vs Cả mùa */}
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Phong độ Ngắn hạn vs Cả mùa</Text>
         <View style={styles.formRow}>
@@ -71,6 +98,7 @@ export const PlayerOverviewTab: React.FC<PlayerOverviewTabProps> = ({
         <PlayerFormTrendChart points={profile.formTrend} seasonRating={profile.seasonRating} />
       </View>
 
+      {/* Nhận diện Điểm mạnh & Điểm yếu */}
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Nhận diện Điểm mạnh & Điểm yếu</Text>
         <Text style={styles.subLabelPro}>Điểm mạnh nổi bật</Text>
@@ -89,6 +117,7 @@ export const PlayerOverviewTab: React.FC<PlayerOverviewTabProps> = ({
         ))}
       </View>
 
+      {/* Chỉ số Chuyên sâu Mùa giải */}
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Chỉ số Chuyên sâu Mùa giải</Text>
         <View style={styles.grid}>
@@ -98,6 +127,7 @@ export const PlayerOverviewTab: React.FC<PlayerOverviewTabProps> = ({
         </View>
       </View>
 
+      {/* Nhật ký Thi đấu Thực tế */}
       {recentMatches.length > 0 && (
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Nhật ký Thi đấu Thực tế</Text>

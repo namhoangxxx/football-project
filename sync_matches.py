@@ -8,9 +8,12 @@ from supabase import create_client
 
 load_dotenv()
 
-SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
-SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
-FOOTBALL_API_KEY = os.environ.get("FOOTBALL_API_KEY", "").strip()
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "https://pgwrrhvijrjcszihswnm.supabase.co").strip()
+SUPABASE_KEY = os.environ.get(
+    "SUPABASE_KEY",
+    os.environ.get("SUPABASE_ANON_KEY", "sb_publishable_01cdBMzHDEs5fVjPY10DRg_iONp1RQE"),
+).strip()
+FOOTBALL_API_KEY = os.environ.get("FOOTBALL_API_KEY", "35d5e00fd47d4770895bcf02b6e76d0b").strip()
 
 if not all((SUPABASE_URL, SUPABASE_KEY, FOOTBALL_API_KEY)):
     raise ValueError("Thiếu biến môi trường SUPABASE_URL, SUPABASE_KEY hoặc FOOTBALL_API_KEY!")

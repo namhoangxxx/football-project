@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { SUPABASE_HEADERS, SUPABASE_URL } from '../config/supabase';
 import { LineupPlayer, TeamLineup } from '../types/matchDetail';
+import { resolveClubCoach } from '../utils/coachHelper';
 import {
     normalizePositionCode,
     PlayerPositionCode,
@@ -20,6 +21,7 @@ export interface ResolvedLineupPlayer {
   displayPos: PlayerPositionCode;
   profilePos: PlayerPositionCode;
   originalIndex: number;
+  rating?: number | null;
 }
 
 export interface ResolvedTeamLineup {
@@ -138,11 +140,20 @@ export function useResolvedLineups(lineups: TeamLineup[]): ResolvedTeamLineup[] 
         ? normalizePositionCode(item.player.pos)
         : officialPos || normalizePositionCode(item.player.pos);
 
+      const rawRating = item.player?.rating ?? item.rating ?? null;
+      const rating =
+        typeof rawRating === 'number' && !isNaN(rawRating)
+          ? rawRating
+          : typeof rawRating === 'string' && !isNaN(parseFloat(rawRating))
+          ? parseFloat(rawRating)
+          : null;
+
       return {
         item,
         displayPos,
         profilePos: officialPos || displayPos,
         originalIndex,
+        rating,
       };
     };
 
@@ -169,7 +180,7 @@ export function useResolvedLineups(lineups: TeamLineup[]): ResolvedTeamLineup[] 
       return {
         teamName,
         formation: teamLineup.formation,
-        coachName: teamLineup.coach?.name,
+        coachName: resolveClubCoach(teamName, teamLineup.coach?.name),
         startXI,
         substitutes,
       };

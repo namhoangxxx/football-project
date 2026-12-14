@@ -69,14 +69,20 @@ function AppContent() {
         setPendingOtp(null);
         return true;
       }
+
       if (routeStack.length > 0) {
         popRoute();
         return true;
       }
+
       return false;
     };
 
-    const sub = BackHandler.addEventListener('hardwareBackPress', onHardwareBackPress);
+    const sub = BackHandler.addEventListener(
+      'hardwareBackPress',
+      onHardwareBackPress
+    );
+
     return () => sub.remove();
   }, [session, pendingOtp, routeStack.length, popRoute]);
 
@@ -87,6 +93,7 @@ function AppContent() {
       } else {
         setLoading(true);
       }
+
       setLoadError(null);
 
       const { matches: data, error } = await fetchMatchesWithStatus();
@@ -120,6 +127,7 @@ function AppContent() {
     return (
       <SafeAreaView style={styles.authContainer}>
         <StatusBar barStyle="light-content" />
+
         {pendingOtp ? (
           <OtpVerifyScreen
             email={pendingOtp.email}
@@ -140,12 +148,23 @@ function AppContent() {
 
   if (activeRoute?.type === 'PLAYER') {
     const p = activeRoute.player;
+
     return (
       <PlayerDetailScreen
+        playerId={p.id}
+        idSource={p.idSource}
         playerName={p.name}
         teamName={p.teamName}
         number={p.number}
         pos={p.pos}
+        photoUrl={p.photoUrl}
+        nationality={p.nationality}
+        age={p.age}
+        height={p.height}
+        teamLogoUrl={p.teamLogoUrl}
+        dateOfBirth={p.dateOfBirth}
+        preferredFoot={p.preferredFoot}
+        marketValue={p.marketValue}
         allMatches={matches}
         onBack={popRoute}
         onRequireAuth={handleRequireAuth}

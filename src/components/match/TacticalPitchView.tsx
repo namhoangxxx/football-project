@@ -4,11 +4,13 @@ import Svg, { Circle, G, Line, Path, Rect } from 'react-native-svg';
 import { LineupPlayer } from '../../types/matchDetail';
 import { PlayerPositionCode, POS_META } from '../../utils/playerPosition';
 import { SelectedPlayerPayload } from '../club/ClubSquadTab';
+import { PlayerRatingBadge } from './PlayerRatingBadge';
 
 export interface PitchPlayerNode {
   item: LineupPlayer;
   displayPos: PlayerPositionCode;
   profilePos: PlayerPositionCode;
+  rating?: number | null;
 }
 
 interface TacticalPitchViewProps {
@@ -22,6 +24,7 @@ interface TacticalPitchViewProps {
 interface PositionedNode extends PitchPlayerNode {
   xPct: number;
   yPct: number;
+  rating?: number | null;
 }
 
 // Chỉnh nhanh kích thước sân và áo đấu tại đây
@@ -166,6 +169,7 @@ export const TacticalPitchView: React.FC<TacticalPitchViewProps> = ({
     const result: PositionedNode[] = [
       {
         ...gkNode,
+        rating: gkNode.rating,
         xPct: 50,
         yPct: 90.5,
       },
@@ -208,6 +212,7 @@ export const TacticalPitchView: React.FC<TacticalPitchViewProps> = ({
 
         result.push({
           ...node,
+          rating: node.rating,
           xPct: xSlots[idx] ?? 50,
           yPct: Math.max(12, Math.min(82, baseYPct + yNudge)),
         });
@@ -284,6 +289,7 @@ export const TacticalPitchView: React.FC<TacticalPitchViewProps> = ({
             onPress={() =>
               onSelectPlayer?.({
                 id: pid,
+                idSource: 'ESPN',
                 name: p.name,
                 number: p.number || 0,
                 pos: node.profilePos,
@@ -310,6 +316,10 @@ export const TacticalPitchView: React.FC<TacticalPitchViewProps> = ({
                   <Text style={styles.subOutText}>↓</Text>
                 </View>
               )}
+
+              <View style={styles.pitchRatingBadge}>
+                <PlayerRatingBadge rating={node.rating} size="small" hasPlayed={true} />
+              </View>
 
               <View style={[styles.miniPosPill, { backgroundColor: posMeta.color }]}>
                 <Text style={styles.miniPosText}>{node.displayPos}</Text>
@@ -381,6 +391,12 @@ const styles = StyleSheet.create({
     fontSize: 9,
     fontWeight: '900',
     lineHeight: 11,
+  },
+  pitchRatingBadge: {
+    position: 'absolute',
+    top: -5,
+    right: -8,
+    zIndex: 10,
   },
   miniPosPill: {
     position: 'absolute',
