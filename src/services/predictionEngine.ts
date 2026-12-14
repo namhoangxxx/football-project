@@ -1,9 +1,24 @@
+import { isFinishedStatus } from '../constants/matchStatus';
 import { Match } from '../types/football';
 import {
-  extractClubSearchTerm,
-  isSameClubName,
-  normalizeSearchText,
-} from '../utils/textNormalize';
+  MarketImpliedMetrics,
+  MatchOddsRow,
+  PredictionFactor,
+  WhatIfScenario,
+} from '../types/prediction';
+import { isSameClubName } from '../utils/textNormalize';
+import {
+  buildDixonColesMatrix,
+  DixonColesResult,
+  solveMarketImpliedMetrics,
+} from './prediction/dixonColes';
+import {
+  BASE_ELO,
+  computeDynamicEloMap,
+  computeRestDays,
+  getClubKey,
+  HOME_ELO_ADVANTAGE,
+} from './prediction/eloModel';
 import { TeamXgMap } from './predictionDataLoader';
 
 export interface ScoreProbability {
@@ -26,8 +41,16 @@ export interface MatchPredictionResult {
   awayExpectedGoals: number;
   homeElo: number;
   awayElo: number;
+  homeRestDays: number | null;
+  awayRestDays: number | null;
+  fairHandicapLine: number;
+  fairHandicapHomeCoverProb: number;
+  fairGoalLine: number;
+  fairGoalLineOverProb: number;
   mostLikelyScore: string;
   topScores: ScoreProbability[];
+  scoreMatrix: number[][];
+  maxMatrixProb: number;
   over25Prob: number;
   bttsProb: number;
   confidence: 'Cao' | 'Trung bình' | 'Thấp';
@@ -35,55 +58,20 @@ export interface MatchPredictionResult {
   h2h: H2HSummary;
   usedRealXg: boolean;
   usedStatsXg: boolean;
+  usedMarketBlend: boolean;
   sampleMatchesUsed: number;
+  factors: PredictionFactor[];
+  marketMetrics: MarketImpliedMetrics | null;
   insights: string[];
 }
 
-const BASE_ELO = 1500;
-const HOME_ELO_ADVANTAGE = 55;
+export interface PredictMatchOptions {
+  targetMatchTime?: string;
+  scenario?: WhatIfScenario;
+  odds?: MatchOddsRow | null;
+}
+
 const LEAGUE_AVG_GOALS = 1.38;
-
-function getClubKey(name: string): string {
-  return normalizeSearchText(extractClubSearchTerm(name || ''));
-}
-
-function computeDynamicEloMap(allMatches: Match[]): Map<string, number> {
-  const eloMap = new Map<string, number>();
-
-  const finishedSorted = allMatches
-    .filter((m) => m.status === 'FINISHED' && m.home_score != null && m.away_score != null)
-    .slice()
-    .sort((a, b) => {
-      const ta = a.match_time ? new Date(a.match_time).getTime() : 0;
-      const tb = b.match_time ? new Date(b.match_time).getTime() : 0;
-      return ta - tb;
-    });
-
-  for (const m of finishedSorted) {
-    const hKey = getClubKey(m.home_team);
-    const aKey = getClubKey(m.away_team);
-    if (!hKey || !aKey) continue;
-
-    const rH = eloMap.get(hKey) ?? BASE_ELO;
-    const rA = eloMap.get(aKey) ?? BASE_ELO;
-
-    const hGoals = Number(m.home_score) || 0;
-    const aGoals = Number(m.away_score) || 0;
-
-    const expectedHome = 1 / (1 + Math.pow(10, (rA - (rH + HOME_ELO_ADVANTAGE)) / 400));
-    const actualHome = hGoals > aGoals ? 1 : hGoals < aGoals ? 0 : 0.5;
-
-    const goalDiff = Math.abs(hGoals - aGoals);
-    const marginMultiplier = goalDiff > 0 ? 1 + Math.log(goalDiff + 1) * 0.65 : 1;
-    const kFactor = 24 * marginMultiplier;
-
-    const delta = kFactor * (actualHome - expectedHome);
-    eloMap.set(hKey, rH + delta);
-    eloMap.set(aKey, rA - delta);
-  }
-
-  return eloMap;
-}
 
 interface TeamAttackDefense {
   attack: number;
@@ -93,10 +81,11 @@ interface TeamAttackDefense {
   statsXgSamples: number;
 }
 
-function aggregateWeightedGoals(
+function aggregateOpponentAdjustedGoals(
   matches: Match[],
   teamName: string,
   xgMap: TeamXgMap,
+  eloMap: Map<string, number>,
   priorWeight: number
 ) {
   let weightedFor = 0;
@@ -107,6 +96,7 @@ function aggregateWeightedGoals(
 
   matches.forEach((m, idx) => {
     const isHome = isSameClubName(m.home_team, teamName);
+    const opponentName = isHome ? m.away_team : m.home_team;
     const rawFor = Number(isHome ? m.home_score : m.away_score) || 0;
     const rawAgainst = Number(isHome ? m.away_score : m.home_score) || 0;
 
@@ -125,9 +115,15 @@ function aggregateWeightedGoals(
       effectiveAgainst = xgWeight * xgAgainst + (1 - xgWeight) * rawAgainst;
     }
 
+    // Điều chỉnh nhẹ theo sức mạnh Elo của đối thủ vừa gặp (Strength of Schedule)
+    const oppElo = eloMap.get(getClubKey(opponentName)) ?? BASE_ELO;
+    const oppStrengthFactor = Math.min(1.18, Math.max(0.84, Math.exp((oppElo - BASE_ELO) / 1400)));
+    const adjustedFor = effectiveFor * oppStrengthFactor;
+    const adjustedAgainst = effectiveAgainst / oppStrengthFactor;
+
     const weight = Math.pow(0.93, idx);
-    weightedFor += effectiveFor * weight;
-    weightedAgainst += effectiveAgainst * weight;
+    weightedFor += adjustedFor * weight;
+    weightedAgainst += adjustedAgainst * weight;
     totalWeight += weight;
   });
 
@@ -147,12 +143,13 @@ function computeTeamStrength(
   teamName: string,
   venue: 'HOME' | 'AWAY',
   allMatches: Match[],
-  xgMap: TeamXgMap
+  xgMap: TeamXgMap,
+  eloMap: Map<string, number>
 ): TeamAttackDefense {
   const allTeamFinished = allMatches
     .filter(
       (m) =>
-        m.status === 'FINISHED' &&
+        isFinishedStatus(m.status) &&
         m.home_score != null &&
         m.away_score != null &&
         (isSameClubName(m.home_team, teamName) || isSameClubName(m.away_team, teamName))
@@ -177,10 +174,10 @@ function computeTeamStrength(
     )
     .slice(0, 8);
 
-  const overallAgg = aggregateWeightedGoals(recentOverall, teamName, xgMap, 2.0);
+  const overallAgg = aggregateOpponentAdjustedGoals(recentOverall, teamName, xgMap, eloMap, 2.0);
   const venueAgg =
     recentVenue.length > 0
-      ? aggregateWeightedGoals(recentVenue, teamName, xgMap, 2.4)
+      ? aggregateOpponentAdjustedGoals(recentVenue, teamName, xgMap, eloMap, 2.4)
       : overallAgg;
 
   const venueBlend = recentVenue.length >= 3 ? 0.32 : 0.15;
@@ -200,7 +197,7 @@ function computeH2H(homeTeam: string, awayTeam: string, allMatches: Match[]): H2
   let awayWins = 0;
 
   for (const m of allMatches) {
-    if (m.status !== 'FINISHED' || m.home_score == null || m.away_score == null) continue;
+    if (!isFinishedStatus(m.status) || m.home_score == null || m.away_score == null) continue;
 
     const sameOrder =
       isSameClubName(m.home_team, homeTeam) && isSameClubName(m.away_team, awayTeam);
@@ -212,176 +209,236 @@ function computeH2H(homeTeam: string, awayTeam: string, allMatches: Match[]): H2
     const hGoals = Number(m.home_score) || 0;
     const aGoals = Number(m.away_score) || 0;
 
-    if (hGoals === aGoals) {
-      draws += 1;
-    } else if ((sameOrder && hGoals > aGoals) || (reverseOrder && aGoals > hGoals)) {
-      homeWins += 1;
-    } else {
-      awayWins += 1;
-    }
+    if (hGoals === aGoals) draws += 1;
+    else if ((sameOrder && hGoals > aGoals) || (reverseOrder && aGoals > hGoals)) homeWins += 1;
+    else awayWins += 1;
   }
 
-  return {
-    total: homeWins + draws + awayWins,
-    homeWins,
-    draws,
-    awayWins,
-  };
+  return { total: homeWins + draws + awayWins, homeWins, draws, awayWins };
 }
 
-function poissonPmf(k: number, lambda: number): number {
-  let fact = 1;
-  for (let i = 2; i <= k; i++) fact *= i;
-  return (Math.pow(lambda, k) * Math.exp(-lambda)) / fact;
-}
-
-function normalizePercentages(raw: [number, number, number]): [number, number, number] {
-  const sum = raw[0] + raw[1] + raw[2] || 1;
-  const exact = raw.map((v) => (v / sum) * 100);
-  const floored = exact.map((v) => Math.floor(v));
-  const remainder = 100 - (floored[0] + floored[1] + floored[2]);
-
-  const order = [0, 1, 2].sort((a, b) => exact[b] - floored[b] - (exact[a] - floored[a]));
-  for (let i = 0; i < remainder; i++) {
-    floored[order[i % 3]] += 1;
-  }
-  return [floored[0], floored[1], floored[2]];
+function getRestFactor(restDays: number | null): number {
+  if (restDays == null) return 1.0;
+  if (restDays <= 2) return 0.94;
+  if (restDays === 3) return 0.97;
+  if (restDays >= 7) return 1.02;
+  return 1.0;
 }
 
 export function predictMatchOutcome(
   homeTeam: string,
   awayTeam: string,
   allMatches: Match[],
-  xgMap: TeamXgMap = {}
+  xgMap: TeamXgMap = {},
+  options: PredictMatchOptions = {}
 ): MatchPredictionResult {
+  const { targetMatchTime, scenario, odds } = options;
   const eloMap = computeDynamicEloMap(allMatches);
   const homeEloRaw = eloMap.get(getClubKey(homeTeam)) ?? BASE_ELO;
   const awayEloRaw = eloMap.get(getClubKey(awayTeam)) ?? BASE_ELO;
 
-  const homeStr = computeTeamStrength(homeTeam, 'HOME', allMatches, xgMap);
-  const awayStr = computeTeamStrength(awayTeam, 'AWAY', allMatches, xgMap);
+  const homeStr = computeTeamStrength(homeTeam, 'HOME', allMatches, xgMap, eloMap);
+  const awayStr = computeTeamStrength(awayTeam, 'AWAY', allMatches, xgMap, eloMap);
   const h2h = computeH2H(homeTeam, awayTeam, allMatches);
+  const homeRestDays = computeRestDays(homeTeam, targetMatchTime, allMatches);
+  const awayRestDays = computeRestDays(awayTeam, targetMatchTime, allMatches);
 
-  // Điều chỉnh nhẹ theo đối đầu trực tiếp (H2H) nếu đã gặp nhau
-  const h2hEdge =
-    h2h.total > 0 ? ((h2h.homeWins - h2h.awayWins) / (h2h.total + 2)) * 0.08 : 0;
+  const isNeutral = Boolean(scenario?.neutralVenue);
+  const homeAdvElo = isNeutral ? 0 : HOME_ELO_ADVANTAGE;
+  const h2hEdge = h2h.total > 0 ? ((h2h.homeWins - h2h.awayWins) / (h2h.total + 2)) * 0.08 : 0;
 
-  const eloDiff = homeEloRaw + HOME_ELO_ADVANTAGE - awayEloRaw;
+  const eloDiff = homeEloRaw + homeAdvElo - awayEloRaw;
   const eloFactorHome = Math.min(1.38, Math.max(0.72, Math.exp(eloDiff / 1150) + h2hEdge));
   const eloFactorAway = Math.min(1.38, Math.max(0.72, Math.exp(-eloDiff / 1150) - h2hEdge));
 
-  const lambdaHome = Math.min(
+  const venueHomeMult = isNeutral ? 1.0 : 1.08;
+  const venueAwayMult = isNeutral ? 1.0 : 0.93;
+  const restHomeMult = getRestFactor(homeRestDays);
+  const restAwayMult = getRestFactor(awayRestDays);
+
+  const missingHomeMult = scenario?.homeKeyMissing ? 0.85 : 1.0;
+  const missingAwayMult = scenario?.awayKeyMissing ? 0.85 : 1.0;
+  const tempoMult =
+    scenario?.tempo === 'OPEN' ? 1.14 : scenario?.tempo === 'TIGHT' ? 0.86 : 1.0;
+
+  let lambdaHome = Math.min(
     3.6,
-    Math.max(0.35, LEAGUE_AVG_GOALS * homeStr.attack * awayStr.defense * 1.1 * eloFactorHome)
+    Math.max(
+      0.32,
+      LEAGUE_AVG_GOALS *
+        homeStr.attack *
+        awayStr.defense *
+        venueHomeMult *
+        eloFactorHome *
+        restHomeMult *
+        missingHomeMult *
+        tempoMult
+    )
   );
-  const lambdaAway = Math.min(
+  let lambdaAway = Math.min(
     3.4,
-    Math.max(0.3, LEAGUE_AVG_GOALS * awayStr.attack * homeStr.defense * 0.92 * eloFactorAway)
+    Math.max(
+      0.28,
+      LEAGUE_AVG_GOALS *
+        awayStr.attack *
+        homeStr.defense *
+        venueAwayMult *
+        eloFactorAway *
+        restAwayMult *
+        missingAwayMult *
+        tempoMult
+    )
   );
 
-  const rho = -0.06;
-  let pHome = 0;
-  let pDraw = 0;
-  let pAway = 0;
-  let pOver25 = 0;
-  let pBtts = 0;
-  let totalMatrix = 0;
-  const scoreList: ScoreProbability[] = [];
+  // Xác định tham chiếu thị trường (từ bảng match_odds hoặc người dùng nhập thử)
+  const hasManualMarket =
+    scenario?.manualHandicapLine != null || scenario?.manualGoalLine != null;
+  const effectiveOdds: MatchOddsRow | null = hasManualMarket
+    ? {
+        ...(odds || {}),
+        handicap_line: scenario?.manualHandicapLine ?? odds?.handicap_line ?? null,
+        goal_line: scenario?.manualGoalLine ?? odds?.goal_line ?? null,
+        provider: hasManualMarket ? 'Tham chiếu tùy chỉnh' : odds?.provider,
+      }
+    : odds || null;
+  const marketMetrics = solveMarketImpliedMetrics(effectiveOdds, hasManualMarket);
 
-  for (let h = 0; h <= 6; h++) {
-    for (let a = 0; a <= 6; a++) {
-      let tau = 1;
-      if (h === 0 && a === 0) tau = 1 - lambdaHome * lambdaAway * rho;
-      else if (h === 1 && a === 0) tau = 1 + lambdaAway * rho;
-      else if (h === 0 && a === 1) tau = 1 + lambdaHome * rho;
-      else if (h === 1 && a === 1) tau = 1 - rho;
-
-      const prob = Math.max(0, poissonPmf(h, lambdaHome) * poissonPmf(a, lambdaAway) * tau);
-      totalMatrix += prob;
-
-      if (h > a) pHome += prob;
-      else if (h === a) pDraw += prob;
-      else pAway += prob;
-
-      if (h + a >= 3) pOver25 += prob;
-      if (h >= 1 && a >= 1) pBtts += prob;
-
-      scoreList.push({ score: `${h} - ${a}`, probability: prob });
-    }
+  let usedMarketBlend = false;
+  if (
+    scenario?.useMarketBlend &&
+    marketMetrics?.expectedHomeGoals != null &&
+    marketMetrics?.expectedAwayGoals != null
+  ) {
+    lambdaHome = Number((lambdaHome * 0.62 + marketMetrics.expectedHomeGoals * 0.38).toFixed(3));
+    lambdaAway = Number((lambdaAway * 0.62 + marketMetrics.expectedAwayGoals * 0.38).toFixed(3));
+    usedMarketBlend = true;
   }
 
-  scoreList.sort((x, y) => y.probability - x.probability);
-  const topScores = scoreList.slice(0, 3).map((item) => ({
-    score: item.score,
-    probability: Math.round((item.probability / (totalMatrix || 1)) * 1000) / 10,
-  }));
-
-  const [homeWinProb, drawProb, awayWinProb] = normalizePercentages([pHome, pDraw, pAway]);
-  const over25Prob = Math.round((pOver25 / (totalMatrix || 1)) * 100);
-  const bttsProb = Math.round((pBtts / (totalMatrix || 1)) * 100);
-
+  const dc: DixonColesResult = buildDixonColesMatrix(lambdaHome, lambdaAway, 6, -0.06);
   const usedRealXg = homeStr.directXgSamples + awayStr.directXgSamples > 0;
   const usedStatsXg = homeStr.statsXgSamples + awayStr.statsXgSamples > 0;
   const sampleMatchesUsed = homeStr.sampleCount + awayStr.sampleCount;
 
   const sampleScore = Math.min(28, sampleMatchesUsed) * 2.0;
   const xgBonus = usedRealXg ? 18 : usedStatsXg ? 12 : 0;
-  const clarityBonus = Math.min(26, Math.abs(homeWinProb - awayWinProb) * 0.55);
-  const confidenceScore = Math.min(96, Math.round(sampleScore + xgBonus + clarityBonus));
+  const marketBonus = usedMarketBlend ? 6 : 0;
+  const clarityBonus = Math.min(26, Math.abs(dc.homeWinProb - dc.awayWinProb) * 0.55);
+  const confidenceScore = Math.min(
+    96,
+    Math.round(sampleScore + xgBonus + marketBonus + clarityBonus)
+  );
   const confidence: 'Cao' | 'Trung bình' | 'Thấp' =
     confidenceScore >= 68 ? 'Cao' : confidenceScore >= 45 ? 'Trung bình' : 'Thấp';
 
   const homeElo = Math.round(homeEloRaw);
   const awayElo = Math.round(awayEloRaw);
+  const rawEloGap = homeElo - awayElo;
+
+  const formGap = (homeStr.attack / Math.max(0.4, homeStr.defense)) -
+    (awayStr.attack / Math.max(0.4, awayStr.defense));
+  const restDiff =
+    homeRestDays != null && awayRestDays != null ? homeRestDays - awayRestDays : 0;
+
+  const factors: PredictionFactor[] = [
+    {
+      key: 'elo',
+      label: 'Elo nền',
+      impact: Math.max(-100, Math.min(100, Math.round(rawEloGap / 2.2))),
+      detail: `${homeElo} vs ${awayElo}`,
+    },
+    {
+      key: 'xg_form',
+      label: 'Phong độ công/thủ',
+      impact: Math.max(-100, Math.min(100, Math.round(formGap * 45))),
+      detail: `${homeStr.attack.toFixed(2)}/${homeStr.defense.toFixed(2)} vs ${awayStr.attack.toFixed(2)}/${awayStr.defense.toFixed(2)}`,
+    },
+    {
+      key: 'venue',
+      label: 'Lợi thế sân bãi',
+      impact: isNeutral ? 0 : 38,
+      detail: isNeutral ? 'Sân trung lập' : `Sân nhà ${homeTeam}`,
+    },
+    {
+      key: 'h2h',
+      label: 'Đối đầu H2H',
+      impact:
+        h2h.total > 0
+          ? Math.max(-100, Math.min(100, Math.round(((h2h.homeWins - h2h.awayWins) / h2h.total) * 70)))
+          : 0,
+      detail: h2h.total > 0 ? `${h2h.homeWins}T - ${h2h.draws}H - ${h2h.awayWins}B` : 'Chưa gặp',
+    },
+    {
+      key: 'rest',
+      label: 'Thể lực / Ngày nghỉ',
+      impact: Math.max(-60, Math.min(60, restDiff * 14)),
+      detail:
+        homeRestDays != null && awayRestDays != null
+          ? `${homeRestDays} ngày vs ${awayRestDays} ngày`
+          : 'Chưa đủ dữ liệu lịch',
+    },
+  ];
 
   const insights: string[] = [];
-  const rawEloGap = homeElo - awayElo;
   if (Math.abs(rawEloGap) >= 45) {
     const stronger = rawEloGap > 0 ? homeTeam : awayTeam;
     insights.push(
-      `${stronger} đang nhỉnh hơn ${Math.abs(rawEloGap)} điểm Elo dựa trên ${sampleMatchesUsed} trận gần đây của 2 đội.`
+      `${stronger} đang nhỉnh hơn ${Math.abs(rawEloGap)} điểm Elo (đã hiệu chỉnh theo độ mạnh đối thủ).`
     );
   } else {
     insights.push(
-      `Tương quan Elo khá cân bằng (${homeElo} vs ${awayElo} qua ${sampleMatchesUsed} trận mẫu), lợi thế sân nhà đóng vai trò then chốt.`
+      `Tương quan Elo cân bằng (${homeElo} vs ${awayElo}), yếu tố sân bãi và thể lực đóng vai trò then chốt.`
     );
   }
 
-  if (usedRealXg || usedStatsXg) {
-    const xgSourceText = usedRealXg ? 'dữ liệu xG thực tế' : 'thống kê cú sút & xG quy đổi';
-    insights.push(
-      `Tích hợp ${xgSourceText}: kỳ vọng bàn thắng ${homeTeam} (${lambdaHome.toFixed(2)} xG) vs ${awayTeam} (${lambdaAway.toFixed(2)} xG).`
-    );
-  } else {
-    insights.push(
-      `Hiệu suất ghi bàn kỳ vọng ước tính ở mức ${lambdaHome.toFixed(2)} - ${lambdaAway.toFixed(2)} bàn.`
-    );
-  }
+  const xgSourceText = usedRealXg
+    ? 'xG thực tế'
+    : usedStatsXg
+    ? 'xG quy đổi từ cú sút'
+    : 'hiệu suất bàn thắng';
+  insights.push(
+    `Từ ${xgSourceText}: kỳ vọng ${lambdaHome.toFixed(2)} - ${lambdaAway.toFixed(2)} bàn (Chấp cân bằng ${dc.fairHandicapLine > 0 ? `+${dc.fairHandicapLine}` : dc.fairHandicapLine}).`
+  );
 
-  if (h2h.total > 0) {
+  if (homeRestDays != null && awayRestDays != null && Math.abs(restDiff) >= 2) {
+    const fresher = restDiff > 0 ? homeTeam : awayTeam;
+    insights.push(
+      `Lợi thế thể lực nghiêng về ${fresher} (nghỉ ${Math.max(homeRestDays, awayRestDays)} ngày so với ${Math.min(homeRestDays, awayRestDays)} ngày).`
+    );
+  } else if (h2h.total > 0) {
     insights.push(
       `Đối đầu gần đây (${h2h.total} trận): ${homeTeam} thắng ${h2h.homeWins}, hòa ${h2h.draws}, ${awayTeam} thắng ${h2h.awayWins}.`
     );
   }
 
   return {
-    homeWinProb,
-    drawProb,
-    awayWinProb,
+    homeWinProb: dc.homeWinProb,
+    drawProb: dc.drawProb,
+    awayWinProb: dc.awayWinProb,
     homeExpectedGoals: Number(lambdaHome.toFixed(2)),
     awayExpectedGoals: Number(lambdaAway.toFixed(2)),
     homeElo,
     awayElo,
-    mostLikelyScore: topScores[0]?.score || '1 - 1',
-    topScores,
-    over25Prob,
-    bttsProb,
+    homeRestDays,
+    awayRestDays,
+    fairHandicapLine: dc.fairHandicapLine,
+    fairHandicapHomeCoverProb: dc.fairHandicapHomeCoverProb,
+    fairGoalLine: dc.fairGoalLine,
+    fairGoalLineOverProb: dc.fairGoalLineOverProb,
+    mostLikelyScore: dc.topScores[0]?.score || '1 - 1',
+    topScores: dc.topScores,
+    scoreMatrix: dc.matrix,
+    maxMatrixProb: dc.maxProb,
+    over25Prob: dc.over25Prob,
+    bttsProb: dc.bttsProb,
     confidence,
     confidenceScore,
     h2h,
     usedRealXg,
     usedStatsXg,
+    usedMarketBlend,
     sampleMatchesUsed,
+    factors,
+    marketMetrics,
     insights,
   };
 }

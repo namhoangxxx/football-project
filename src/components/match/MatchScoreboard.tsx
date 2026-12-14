@@ -1,5 +1,10 @@
 import React from 'react';
 import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import {
+  formatMatchStatusLabel,
+  isCancelledOrPostponedStatus,
+  isLiveStatus,
+} from '../../constants/matchStatus';
 import { Match } from '../../types/football';
 import { MatchEventItem, TeamLineup } from '../../types/matchDetail';
 import { MatchTeamIdentities } from '../../types/tactical';
@@ -17,46 +22,6 @@ interface MatchScoreboardProps {
   loading?: boolean;
 }
 
-const LIVE_STATUSES = new Set(['IN_PLAY', 'PAUSED', 'HALFTIME']);
-
-export const CANCELLED_OR_POSTPONED_STATUSES = new Set([
-  'POSTPONED',
-  'CANCELLED',
-  'CANCELED',
-  'SUSPENDED',
-  'ABANDONED',
-]);
-
-export function isMatchCancelledOrPostponed(status?: string): boolean {
-  return CANCELLED_OR_POSTPONED_STATUSES.has(
-    String(status || '').trim().toUpperCase()
-  );
-}
-
-export function formatStatusLabel(status?: string): string {
-  const normalized = String(status || '').trim().toUpperCase();
-  switch (normalized) {
-    case 'IN_PLAY':
-      return 'LIVE';
-    case 'PAUSED':
-    case 'HALFTIME':
-      return 'HT';
-    case 'FINISHED':
-      return 'FT';
-    case 'POSTPONED':
-      return 'HOÃN';
-    case 'CANCELLED':
-    case 'CANCELED':
-      return 'HỦY';
-    case 'SUSPENDED':
-      return 'TẠM DỪNG';
-    case 'ABANDONED':
-      return 'BỎ DỞ';
-    default:
-      return normalized;
-  }
-}
-
 export const MatchScoreboard: React.FC<MatchScoreboardProps> = ({
   match,
   isFinishedOrLive,
@@ -68,11 +33,10 @@ export const MatchScoreboard: React.FC<MatchScoreboardProps> = ({
   lineups,
   loading,
 }) => {
-  const normalizedStatus = String(match.status || '').trim().toUpperCase();
-  const isLive = LIVE_STATUSES.has(normalizedStatus);
+  const isLive = isLiveStatus(match.status);
   const isPostponedOrCancelled =
-    isCancelledOrPostponed ?? isMatchCancelledOrPostponed(normalizedStatus);
-  const statusLabel = formatStatusLabel(normalizedStatus);
+    isCancelledOrPostponed ?? isCancelledOrPostponedStatus(match.status);
+  const statusLabel = formatMatchStatusLabel(match.status);
 
   return (
     <View style={styles.card}>

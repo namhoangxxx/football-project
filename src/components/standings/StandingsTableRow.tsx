@@ -5,18 +5,18 @@ import { StandingRow } from '../../types/football';
 interface StandingsTableRowProps {
   item: StandingRow;
   totalTeams: number;
-  isChampionsLeague: boolean;
+  isUefaLeaguePhase: boolean;
   onPress: () => void;
 }
 
 export const StandingsTableRow: React.FC<StandingsTableRowProps> = ({
   item,
   totalTeams,
-  isChampionsLeague,
+  isUefaLeaguePhase,
   onPress,
 }) => {
   const getZoneColor = (pos: number) => {
-    if (isChampionsLeague) {
+    if (isUefaLeaguePhase) {
       if (pos <= 8) return '#00E676'; // Vào thẳng vòng 1/8
       if (pos <= 24) return '#38BDF8'; // Play-off
       return '#FF5252';

@@ -1,6 +1,7 @@
 import { SUPABASE_HEADERS, SUPABASE_URL } from '../config/supabase';
 import { MatchEventItem, MatchStats, TeamLineup } from '../types/matchDetail';
 import { MatchTeamIdentities, TeamIdentity } from '../types/tactical';
+import { loadTeamMap } from './teamMapService';
 
 export const normalizePossession = (
   homeRaw?: number | string | null,
@@ -43,13 +44,7 @@ export const getMatchTeamIdentities = async (
     const ids = [homeTeamId, awayTeamId].filter((id) => Boolean(id));
     if (ids.length === 0) return defaultResult;
 
-    const res = await fetch(
-      `${SUPABASE_URL}/rest/v1/team_map?football_data_id=in.(${ids.join(',')})&select=football_data_id,team_name,espn_id,espn_name,api_football_id`,
-      { method: 'GET', headers: SUPABASE_HEADERS }
-    );
-
-    if (!res.ok) return defaultResult;
-    const rows = await res.json();
+    const rows = await loadTeamMap();
     if (!Array.isArray(rows) || rows.length === 0) return defaultResult;
 
     const mapRow = (row: any, fallbackId: number, fallbackName: string): TeamIdentity => {

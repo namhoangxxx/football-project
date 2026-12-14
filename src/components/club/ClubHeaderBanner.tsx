@@ -1,7 +1,8 @@
 import React, { useMemo } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
+import { isFinishedStatus } from '../../constants/matchStatus';
+import { matchesClubInMatchSide } from '../../services/teamMapService';
 import { Match } from '../../types/football';
-import { isSameClubName } from '../../utils/textNormalize';
 
 interface ClubHeaderBannerProps {
   teamId: number;
@@ -17,11 +18,9 @@ export const ClubHeaderBanner: React.FC<ClubHeaderBannerProps> = ({
   matches,
 }) => {
   const recentForm = useMemo(() => {
-    const finished = matches.filter((m) => m.status === 'FINISHED').slice(0, 5);
+    const finished = matches.filter((m) => isFinishedStatus(m.status)).slice(0, 5);
     return finished.reverse().map((m) => {
-      const isHome =
-        m.home_team_id === teamId ||
-        (m.away_team_id !== teamId && isSameClubName(m.home_team, teamName));
+      const isHome = matchesClubInMatchSide(m.home_team_id, m.home_team, teamId, teamName);
       const gf = Number(isHome ? m.home_score : m.away_score) || 0;
       const ga = Number(isHome ? m.away_score : m.home_score) || 0;
       if (gf > ga) return 'W';

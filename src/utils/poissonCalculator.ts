@@ -36,7 +36,6 @@ export function buildPoissonPrediction(
 
   let homeWin = 0;
   let draw = 0;
-  let awayWin = 0;
   let over25 = 0;
   let bttsYes = 0;
   let maxMatrixProb = 0;
@@ -55,7 +54,6 @@ export function buildPoissonPrediction(
 
       if (h > a) homeWin += prob;
       else if (h === a) draw += prob;
-      else awayWin += prob;
 
       if (h + a > 2) over25 += prob;
       if (h > 0 && a > 0) bttsYes += prob;
@@ -76,7 +74,7 @@ export function buildPoissonPrediction(
 
   const homeWinProb = Number((homeWin * 100).toFixed(1));
   const drawProb = Number((draw * 100).toFixed(1));
-  const awayWinProb = Number((100 - homeWinProb - drawProb).toFixed(1));
+  const awayWinProb = Number(Math.max(0, 100 - homeWinProb - drawProb).toFixed(1));
   const over25Prob = Number((over25 * 100).toFixed(1));
   const bttsYesProb = Number((bttsYes * 100).toFixed(1));
 

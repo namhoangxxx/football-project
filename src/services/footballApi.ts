@@ -2,7 +2,12 @@ import { SUPABASE_HEADERS, SUPABASE_URL } from '../config/supabase';
 import { Match } from '../types/football';
 import { getClubSearchVariants } from '../utils/textNormalize';
 
-export const fetchMatchesFromSupabase = async (): Promise<Match[]> => {
+export interface MatchesFetchResult {
+  matches: Match[];
+  error: string | null;
+}
+
+export const fetchMatchesWithStatus = async (): Promise<MatchesFetchResult> => {
   try {
     const [activeRes, finishedRes] = await Promise.all([
       fetch(
@@ -15,14 +20,35 @@ export const fetchMatchesFromSupabase = async (): Promise<Match[]> => {
       ),
     ]);
 
+    if (!activeRes.ok && !finishedRes.ok) {
+      return {
+        matches: [],
+        error: `Không thể tải danh sách trận đấu (HTTP ${activeRes.status}).`,
+      };
+    }
+
     const activeData: Match[] = activeRes.ok ? await activeRes.json() : [];
     const finishedData: Match[] = finishedRes.ok ? await finishedRes.json() : [];
 
-    return [...activeData, ...finishedData];
+    return {
+      matches: [...activeData, ...finishedData],
+      error:
+        !activeRes.ok || !finishedRes.ok
+          ? 'Một phần dữ liệu trận đấu chưa thể đồng bộ.'
+          : null,
+    };
   } catch (error) {
     console.error('Lỗi fetchMatchesFromSupabase:', error);
-    return [];
+    return {
+      matches: [],
+      error: 'Không thể kết nối máy chủ. Vui lòng kiểm tra kết nối mạng.',
+    };
   }
+};
+
+export const fetchMatchesFromSupabase = async (): Promise<Match[]> => {
+  const { matches } = await fetchMatchesWithStatus();
+  return matches;
 };
 
 export const fetchClubMatchesFromSupabase = async (

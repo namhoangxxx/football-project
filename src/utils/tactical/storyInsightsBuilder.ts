@@ -1,3 +1,4 @@
+import { isUpcomingStatus } from '../../constants/matchStatus';
 import { Match } from '../../types/football';
 import { MatchEventItem, MatchStats } from '../../types/matchDetail';
 import {
@@ -15,10 +16,7 @@ export const buildMatchMomentum = (
   identities: MatchTeamIdentities,
   rand: () => number
 ): MomentumPoint[] => {
-  const isScheduled =
-    match.status === 'SCHEDULED' ||
-    match.status === 'TIMED' ||
-    match.status === 'NOT_STARTED';
+  const isScheduled = isUpcomingStatus(match.status);
 
   if (isScheduled) {
     return [];
