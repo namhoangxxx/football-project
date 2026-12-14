@@ -160,8 +160,8 @@ export function useResolvedLineups(lineups: TeamLineup[]): ResolvedTeamLineup[] 
       const substitutes = (teamLineup.substitutes || [])
         .map((item, idx) => resolvePlayer(item, teamName, idx))
         .sort((a, b) => {
-          const aIn = Boolean((a.item.player as { subbed_in?: boolean }).subbed_in) ? 0 : 1;
-          const bIn = Boolean((b.item.player as { subbed_in?: boolean }).subbed_in) ? 0 : 1;
+          const aIn = (a.item.player as { subbed_in?: boolean }).subbed_in ? 0 : 1;
+          const bIn = (b.item.player as { subbed_in?: boolean }).subbed_in ? 0 : 1;
           if (aIn !== bIn) return aIn - bIn;
           return POS_ORDER.indexOf(a.displayPos) - POS_ORDER.indexOf(b.displayPos);
         });

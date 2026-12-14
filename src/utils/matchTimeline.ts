@@ -1,8 +1,10 @@
+import {
+  FINISHED_STATUSES,
+  LIVE_STATUSES,
+  normalizeMatchStatus,
+  UPCOMING_STATUSES,
+} from '../constants/matchStatus';
 import { Match } from '../types/football';
-
-const LIVE_STATUSES = new Set(['IN_PLAY', 'LIVE', 'PAUSED', '1H', '2H', 'HT']);
-const UPCOMING_STATUSES = new Set(['SCHEDULED', 'TIMED', 'NS']);
-const FINISHED_STATUSES = new Set(['FINISHED', 'FT', 'AET', 'PEN']);
 
 const parseDateValue = (raw: unknown): number => {
   if (raw == null) return 0;
@@ -16,7 +18,7 @@ const parseDateValue = (raw: unknown): number => {
   const parsed = Date.parse(isoCandidate);
   if (!Number.isNaN(parsed)) return parsed;
 
-  const vnMatch = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:[T\s](\d{1,2}):(\d{2}))?/);
+  const vnMatch = str.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:[T\s](\d{1,2}):(\d{2}))?/);
   if (vnMatch) {
     const [, d, m, y, hh = '0', mm = '0'] = vnMatch;
     return new Date(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm)).getTime();
@@ -57,7 +59,7 @@ export const getMatchTimestamp = (m: Match): number => {
 };
 
 const getChronologicalRank = (status?: string): number => {
-  const s = (status || '').toUpperCase();
+  const s = normalizeMatchStatus(status);
   if (FINISHED_STATUSES.has(s)) return 0; // Đã đá nằm phía trên
   if (LIVE_STATUSES.has(s)) return 1;     // Đang đá ở giữa
   if (UPCOMING_STATUSES.has(s)) return 2; // Sắp đá nằm phía dưới
@@ -83,14 +85,14 @@ export const buildClubTimeline = (matches: Match[]): ClubTimelineResult => {
   }
 
   const liveIdx = sortedMatches.findIndex((m) =>
-    LIVE_STATUSES.has((m.status || '').toUpperCase())
+    LIVE_STATUSES.has(normalizeMatchStatus(m.status))
   );
   if (liveIdx !== -1) {
     return { sortedMatches, anchorIndex: liveIdx, anchorLabel: 'ĐANG DIỄN RA' };
   }
 
   const upcomingIdx = sortedMatches.findIndex((m) =>
-    UPCOMING_STATUSES.has((m.status || '').toUpperCase())
+    UPCOMING_STATUSES.has(normalizeMatchStatus(m.status))
   );
   if (upcomingIdx !== -1) {
     return { sortedMatches, anchorIndex: upcomingIdx, anchorLabel: 'TRẬN TIẾP THEO' };
@@ -98,7 +100,7 @@ export const buildClubTimeline = (matches: Match[]): ClubTimelineResult => {
 
   let lastFinishedIdx = sortedMatches.length - 1;
   for (let i = sortedMatches.length - 1; i >= 0; i--) {
-    if (FINISHED_STATUSES.has((sortedMatches[i].status || '').toUpperCase())) {
+    if (FINISHED_STATUSES.has(normalizeMatchStatus(sortedMatches[i].status))) {
       lastFinishedIdx = i;
       break;
     }

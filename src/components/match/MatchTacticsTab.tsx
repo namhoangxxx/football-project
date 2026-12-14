@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { isUpcomingStatus } from '../../constants/matchStatus';
 import { Match } from '../../types/football';
 import { MatchEventItem, MatchStats, TeamLineup } from '../../types/matchDetail';
 import { MatchTeamIdentities, TeamSide } from '../../types/tactical';
@@ -43,10 +44,7 @@ export const MatchTacticsTab: React.FC<MatchTacticsTabProps> = ({
   const [section, setSection] = useState<TacticalSection>('OVERVIEW');
   const [selectedSide, setSelectedSide] = useState<TeamSide>('HOME');
 
-  const isScheduled =
-    match.status === 'SCHEDULED' ||
-    match.status === 'TIMED' ||
-    match.status === 'NOT_STARTED';
+  const isScheduled = isUpcomingStatus(match.status);
   const hasRealMatchData = Boolean(stats) || events.length > 0;
 
   const report = useMemo(
@@ -67,15 +65,15 @@ export const MatchTacticsTab: React.FC<MatchTacticsTabProps> = ({
         <Text style={styles.shareText}>Chia sẻ Báo cáo Chiến thuật</Text>
       </TouchableOpacity>
 
-      {!hasRealMatchData && (
-        <View style={styles.noticeBox}>
-          <Text style={styles.noticeText}>
-            {isScheduled
-              ? 'Trận đấu chưa diễn ra — Hiển thị cấu trúc sơ đồ & mô hình dự phóng chiến thuật.'
-              : 'Chưa đồng bộ đủ thống kê chi tiết — Biểu đồ được ước tính từ dữ liệu đội hình & kết quả trận.'}
-          </Text>
-        </View>
-      )}
+      <View style={styles.noticeBox}>
+        <Text style={styles.noticeText}>
+          {isScheduled
+            ? 'Trận đấu chưa diễn ra — Hiển thị cấu trúc sơ đồ & mô hình dự phóng chiến thuật.'
+            : hasRealMatchData
+            ? 'Bản đồ tọa độ (Shotmap, Heatmap, Pass Network) được mô phỏng từ thống kê tổng hợp, sự kiện & đội hình thực tế.'
+            : 'Chưa đồng bộ đủ thống kê chi tiết — Biểu đồ được ước tính từ dữ liệu đội hình & kết quả trận.'}
+        </Text>
+      </View>
 
       {/* Thanh chia 4 ngăn chiến thuật */}
       <View style={styles.sectionBar}>

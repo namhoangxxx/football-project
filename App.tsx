@@ -8,6 +8,7 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
+  View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { SelectedPlayerPayload } from './src/components/club/ClubSquadTab';
@@ -17,32 +18,43 @@ import { HomeHeaderTabs, HomeTabType } from './src/components/home/HomeHeaderTab
 import { MatchFilterBar } from './src/components/home/MatchFilterBar';
 import { PlayerSearchModal } from './src/components/player/PlayerSearchModal';
 import { LEAGUE_FILTERS } from './src/constants/leagues';
+import {
+  isCancelledOrPostponedStatus,
+  isFinishedStatus,
+  isLiveStatus,
+  isUpcomingStatus,
+} from './src/constants/matchStatus';
 import { ClubDetailScreen } from './src/screens/ClubDetailScreen';
 import { MatchDetailScreen } from './src/screens/MatchDetailScreen';
 import { PlayerDetailScreen } from './src/screens/PlayerDetailScreen';
 import { StandingsScreen } from './src/screens/StandingsScreen';
-import { fetchMatchesFromSupabase } from './src/services/footballApi';
+import { fetchMatchesWithStatus } from './src/services/footballApi';
 import { Match } from './src/types/football';
 import { matchesSearchTokens } from './src/utils/textNormalize';
 
-const LIVE_STATUSES = new Set(['IN_PLAY', 'PAUSED', 'HALFTIME']);
+type RouteEntry =
+  | { type: 'MATCH'; match: Match }
+  | { type: 'CLUB'; teamId: number; teamName: string; logoUrl?: string }
+  | { type: 'PLAYER'; player: SelectedPlayerPayload };
 
 export default function App() {
   const [matches, setMatches] = useState<Match[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<HomeTabType>('FINISHED');
   const [selectedLeague, setSelectedLeague] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [playerSearchOpen, setPlayerSearchOpen] = useState(false);
+  const [routeStack, setRouteStack] = useState<RouteEntry[]>([]);
 
-  const [selectedMatch, setSelectedMatch] = useState<Match | null>(null);
-  const [selectedClub, setSelectedClub] = useState<{
-    teamId: number;
-    teamName: string;
-    logoUrl?: string;
-  } | null>(null);
-  const [selectedPlayer, setSelectedPlayer] = useState<SelectedPlayerPayload | null>(null);
+  const pushRoute = useCallback((entry: RouteEntry) => {
+    setRouteStack((prev) => [...prev, entry]);
+  }, []);
+
+  const popRoute = useCallback(() => {
+    setRouteStack((prev) => prev.slice(0, -1));
+  }, []);
 
   useEffect(() => {
     const onHardwareBackPress = () => {
@@ -50,16 +62,8 @@ export default function App() {
         setPlayerSearchOpen(false);
         return true;
       }
-      if (selectedPlayer) {
-        setSelectedPlayer(null);
-        return true;
-      }
-      if (selectedMatch) {
-        setSelectedMatch(null);
-        return true;
-      }
-      if (selectedClub) {
-        setSelectedClub(null);
+      if (routeStack.length > 0) {
+        popRoute();
         return true;
       }
       return false;
@@ -67,7 +71,7 @@ export default function App() {
 
     const sub = BackHandler.addEventListener('hardwareBackPress', onHardwareBackPress);
     return () => sub.remove();
-  }, [playerSearchOpen, selectedPlayer, selectedMatch, selectedClub]);
+  }, [playerSearchOpen, routeStack.length, popRoute]);
 
   const loadMatches = useCallback(async (isPullRefresh = false) => {
     try {
@@ -76,11 +80,14 @@ export default function App() {
       } else {
         setLoading(true);
       }
+      setLoadError(null);
 
-      const data = await fetchMatchesFromSupabase();
+      const { matches: data, error } = await fetchMatchesWithStatus();
       setMatches(data || []);
+      setLoadError(error);
     } catch (error) {
       console.error('Lỗi lấy dữ liệu trận đấu:', error);
+      setLoadError('Không thể tải dữ liệu trận đấu. Vui lòng thử lại.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -92,7 +99,7 @@ export default function App() {
   }, [loadMatches]);
 
   const liveCount = useMemo(
-    () => matches.filter((m) => LIVE_STATUSES.has(m.status)).length,
+    () => matches.filter((m) => isLiveStatus(m.status)).length,
     [matches]
   );
 
@@ -100,9 +107,10 @@ export default function App() {
     const activeFilter = LEAGUE_FILTERS.find((f) => f.key === selectedLeague);
 
     return matches.filter((match) => {
-      const isLive = LIVE_STATUSES.has(match.status);
-      const isUpcoming = match.status === 'SCHEDULED' || match.status === 'TIMED';
-      const isFinished = match.status === 'FINISHED';
+      const isLive = isLiveStatus(match.status);
+      const isUpcoming =
+        isUpcomingStatus(match.status) || isCancelledOrPostponedStatus(match.status);
+      const isFinished = isFinishedStatus(match.status);
 
       if (activeTab === 'LIVE' && !isLive) return false;
       if (activeTab === 'UPCOMING' && !isUpcoming) return false;
@@ -134,52 +142,56 @@ export default function App() {
   );
 
   const renderMatchItem: ListRenderItem<Match> = useCallback(
-    ({ item }) => <MatchCard item={item} onPress={() => setSelectedMatch(item)} />,
-    []
+    ({ item }) => (
+      <MatchCard item={item} onPress={() => pushRoute({ type: 'MATCH', match: item })} />
+    ),
+    [pushRoute]
   );
 
   const handleRefresh = useCallback(() => {
     loadMatches(true);
   }, [loadMatches]);
 
+  const activeRoute = routeStack[routeStack.length - 1];
+
   const renderScreen = () => {
-    if (selectedPlayer) {
+    if (activeRoute?.type === 'PLAYER') {
+      const p = activeRoute.player;
       return (
         <PlayerDetailScreen
-          playerName={selectedPlayer.name}
-          teamName={selectedPlayer.teamName}
-          number={selectedPlayer.number}
-          pos={selectedPlayer.pos}
+          playerName={p.name}
+          teamName={p.teamName}
+          number={p.number}
+          pos={p.pos}
           allMatches={matches}
-          onBack={() => setSelectedPlayer(null)}
+          onBack={popRoute}
         />
       );
     }
 
-    if (selectedMatch) {
+    if (activeRoute?.type === 'MATCH') {
       return (
         <MatchDetailScreen
-          match={selectedMatch}
+          match={activeRoute.match}
           allMatches={matches}
-          onBack={() => setSelectedMatch(null)}
-          onSelectClub={(teamId, teamName, logoUrl) => {
-            setSelectedMatch(null);
-            setSelectedClub({ teamId, teamName, logoUrl });
-          }}
-          onSelectPlayer={(player) => setSelectedPlayer(player)}
+          onBack={popRoute}
+          onSelectClub={(teamId, teamName, logoUrl) =>
+            pushRoute({ type: 'CLUB', teamId, teamName, logoUrl })
+          }
+          onSelectPlayer={(player) => pushRoute({ type: 'PLAYER', player })}
         />
       );
     }
 
-    if (selectedClub) {
+    if (activeRoute?.type === 'CLUB') {
       return (
         <ClubDetailScreen
-          teamId={selectedClub.teamId}
-          teamName={selectedClub.teamName}
-          logoUrl={selectedClub.logoUrl}
-          onBack={() => setSelectedClub(null)}
-          onSelectMatch={(match) => setSelectedMatch(match)}
-          onSelectPlayer={(player) => setSelectedPlayer(player)}
+          teamId={activeRoute.teamId}
+          teamName={activeRoute.teamName}
+          logoUrl={activeRoute.logoUrl}
+          onBack={popRoute}
+          onSelectMatch={(match) => pushRoute({ type: 'MATCH', match })}
+          onSelectPlayer={(player) => pushRoute({ type: 'PLAYER', player })}
         />
       );
     }
@@ -207,7 +219,7 @@ export default function App() {
         {activeTab === 'STANDINGS' ? (
           <StandingsScreen
             onSelectTeam={(teamId, teamName, logoUrl) =>
-              setSelectedClub({ teamId, teamName, logoUrl })
+              pushRoute({ type: 'CLUB', teamId, teamName, logoUrl })
             }
           />
         ) : (
@@ -219,8 +231,28 @@ export default function App() {
               onSelectLeague={setSelectedLeague}
             />
 
+            {loadError && matches.length > 0 && (
+              <View style={styles.inlineErrorBanner}>
+                <Text style={styles.inlineErrorText}>{loadError}</Text>
+                <TouchableOpacity onPress={() => loadMatches(false)}>
+                  <Text style={styles.inlineRetryText}>Thử lại</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
             {loading ? (
               <ActivityIndicator size="large" color="#00E676" style={styles.loader} />
+            ) : loadError && matches.length === 0 ? (
+              <View style={styles.errorBox}>
+                <Text style={styles.errorText}>{loadError}</Text>
+                <TouchableOpacity
+                  style={styles.retryBtn}
+                  activeOpacity={0.75}
+                  onPress={() => loadMatches(false)}
+                >
+                  <Text style={styles.retryBtnText}>Thử lại</Text>
+                </TouchableOpacity>
+              </View>
             ) : (
               <FlatList
                 data={filteredMatches}
@@ -251,12 +283,15 @@ export default function App() {
             onClose={() => setPlayerSearchOpen(false)}
             onSelectPlayer={(p) => {
               setPlayerSearchOpen(false);
-              setSelectedPlayer({
-                id: Number(String(p.id).replace(/\D/g, '')) || 0,
-                name: p.name,
-                teamName: p.teamName,
-                number: p.number,
-                pos: p.pos,
+              pushRoute({
+                type: 'PLAYER',
+                player: {
+                  id: Number(String(p.id).replace(/\D/g, '')) || 0,
+                  name: p.name,
+                  teamName: p.teamName,
+                  number: p.number,
+                  pos: p.pos,
+                },
               });
             }}
           />
@@ -284,6 +319,39 @@ const styles = StyleSheet.create({
     borderColor: '#262626',
   },
   playerSearchText: { flex: 1, color: '#94A3B8', fontSize: 12, fontWeight: '600' },
+  inlineErrorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#2A1818',
+    marginHorizontal: 12,
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#FF525244',
+  },
+  inlineErrorText: { color: '#FCA5A5', fontSize: 11.5, flex: 1, marginRight: 10 },
+  inlineRetryText: { color: '#00E676', fontSize: 12, fontWeight: '700' },
+  errorBox: {
+    margin: 16,
+    padding: 18,
+    backgroundColor: '#1A1A1A',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#2E2E2E',
+    alignItems: 'center',
+    gap: 12,
+  },
+  errorText: { color: '#CBD5E1', fontSize: 13, textAlign: 'center', lineHeight: 19 },
+  retryBtn: {
+    backgroundColor: '#00E676',
+    paddingHorizontal: 18,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  retryBtnText: { color: '#121212', fontSize: 13, fontWeight: '700' },
   loader: { marginTop: 40 },
   listContainer: { padding: 12 },
   emptyText: { color: '#777777', textAlign: 'center', marginTop: 40, fontSize: 13 },

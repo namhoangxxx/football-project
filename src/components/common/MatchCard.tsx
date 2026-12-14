@@ -1,13 +1,17 @@
 import React from 'react';
 import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import {
+  formatMatchStatusLabel,
+  isCancelledOrPostponedStatus,
+  isFinishedStatus,
+  isLiveStatus,
+} from '../../constants/matchStatus';
 import { Match } from '../../types/football';
 
 interface MatchCardProps {
   item: Match;
   onPress: () => void;
 }
-
-const LIVE_STATUSES = new Set(['IN_PLAY', 'PAUSED', 'HALFTIME']);
 
 function formatDateTime(timeString?: string) {
   if (!timeString) return null;
@@ -30,10 +34,10 @@ function formatDateTime(timeString?: string) {
 }
 
 const MatchCardComponent: React.FC<MatchCardProps> = ({ item, onPress }) => {
-  const isLive = LIVE_STATUSES.has(item.status);
-  const isFinished = item.status === 'FINISHED';
-  const liveLabel =
-    item.status === 'PAUSED' || item.status === 'HALFTIME' ? 'HT' : 'LIVE';
+  const isLive = isLiveStatus(item.status);
+  const isFinished = isFinishedStatus(item.status);
+  const isCancelledOrPostponed = isCancelledOrPostponedStatus(item.status);
+  const statusLabel = formatMatchStatusLabel(item.status);
   const formatted = formatDateTime(item.match_time);
 
   return (
@@ -69,9 +73,20 @@ const MatchCardComponent: React.FC<MatchCardProps> = ({ item, onPress }) => {
               </Text>
               <View style={[styles.pill, isLive && styles.livePill]}>
                 <Text style={[styles.pillText, isLive && styles.livePillText]}>
-                  {isLive ? liveLabel : 'FT'}
+                  {statusLabel}
                 </Text>
               </View>
+            </>
+          ) : isCancelledOrPostponed ? (
+            <>
+              <View style={[styles.pill, styles.cancelledPill]}>
+                <Text style={[styles.pillText, styles.livePillText]}>
+                  {statusLabel}
+                </Text>
+              </View>
+              {formatted && (
+                <Text style={styles.cancelledDateText}>{formatted.dateStr}</Text>
+              )}
             </>
           ) : (
             <>
@@ -157,8 +172,15 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   livePill: { backgroundColor: '#FF525222', borderWidth: 1, borderColor: '#FF5252' },
+  cancelledPill: {
+    marginTop: 0,
+    backgroundColor: '#FF525222',
+    borderWidth: 1,
+    borderColor: '#FF5252',
+  },
   pillText: { fontSize: 9.5, fontWeight: '700', color: '#00E676', letterSpacing: 0.5 },
   livePillText: { color: '#FF5252' },
+  cancelledDateText: { fontSize: 10, color: '#777777', marginTop: 4, fontWeight: '500' },
   scheduledText: { fontSize: 11.5, color: '#00E676', textAlign: 'center', fontWeight: '600' },
   vsBadge: { fontSize: 10, color: '#666666', marginTop: 3, fontWeight: '700' },
 });

@@ -1,3 +1,4 @@
+import { isUpcomingStatus } from '../../constants/matchStatus';
 import { Match } from '../../types/football';
 import { MatchEventItem, MatchStats, TeamLineup } from '../../types/matchDetail';
 import {
@@ -59,10 +60,7 @@ export const buildTeamProfile = (
 ): TeamTacticalProfile => {
   const isHome = side === 'HOME';
   const teamName = isHome ? match.home_team : match.away_team;
-  const isScheduled =
-    match.status === 'SCHEDULED' ||
-    match.status === 'TIMED' ||
-    match.status === 'NOT_STARTED';
+  const isScheduled = isUpcomingStatus(match.status);
 
   const actualScore = isScheduled
     ? 0
@@ -360,7 +358,7 @@ export const buildTeamProfile = (
   // 7. THREAT MATRIX (xT GRID 12x8)
   const effectiveShotsScale = isScheduled ? 0.5 : Math.max(4, totalShots) / 12;
   const xtGrid: number[][] = Array.from({ length: 8 }, (_, row) =>
-    Array.from({ length: 12 }, (_, col) => {
+    Array.from({ length: 12 }, (_col, col) => {
       const colFactor = Math.pow((col + 1) / 12, 2.1);
       const rowFactor = 1 - (Math.abs(row - 3.5) / 3.5) * 0.45;
       const teamScale = (possession / 50) * effectiveShotsScale;

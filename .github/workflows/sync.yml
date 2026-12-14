@@ -62,8 +62,18 @@ jobs:
           fi
 
       - name: 3. Sync Players & Season Stats
+        continue-on-error: true
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
         run: |
           python sync_players.py
+
+      - name: 4. Sync Pre-Match Market Odds (The Odds API / ESPN fallback)
+        continue-on-error: true
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+        run: |
+          python sync_match_odds.py

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -10,10 +10,12 @@ import {
 } from 'react-native';
 import { StandingsTableRow } from '../components/standings/StandingsTableRow';
 import {
-  fetchLeagueStandings,
+  fetchLeagueStandingsWithStatus,
   STANDINGS_LEAGUES,
 } from '../services/standingsService';
 import { StandingRow } from '../types/football';
+
+const UEFA_LEAGUE_PHASE_CODES = new Set(['CL', 'EL', 'ECL']);
 
 export interface StandingsScreenProps {
   onSelectTeam?: (teamId: number, teamName: string, logoUrl?: string) => void;
@@ -23,18 +25,43 @@ export const StandingsScreen: React.FC<StandingsScreenProps> = ({ onSelectTeam }
   const [selectedLeague, setSelectedLeague] = useState('PL');
   const [standings, setStandings] = useState<StandingRow[]>([]);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const isUefaLeaguePhase = UEFA_LEAGUE_PHASE_CODES.has(selectedLeague);
+
+  const loadStandings = useCallback(
+    async (leagueCode: string, forceRefresh = false) => {
+      if (forceRefresh) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
+      setError(null);
+
+      const res = await fetchLeagueStandingsWithStatus(leagueCode, forceRefresh);
+      setStandings(res.rows);
+      setError(res.error);
+      setLoading(false);
+      setRefreshing(false);
+    },
+    []
+  );
 
   useEffect(() => {
-    let isMounted = true;
+    let active = true;
     setLoading(true);
-    fetchLeagueStandings(selectedLeague).then((table) => {
-      if (isMounted) {
-        setStandings(table);
-        setLoading(false);
-      }
+    setError(null);
+
+    fetchLeagueStandingsWithStatus(selectedLeague).then((res) => {
+      if (!active) return;
+      setStandings(res.rows);
+      setError(res.error);
+      setLoading(false);
     });
+
     return () => {
-      isMounted = false;
+      active = false;
     };
   }, [selectedLeague]);
 
@@ -76,45 +103,72 @@ export const StandingsScreen: React.FC<StandingsScreenProps> = ({ onSelectTeam }
         </ScrollView>
       </View>
 
+      {error && standings.length > 0 && (
+        <View style={styles.inlineErrorBanner}>
+          <Text style={styles.inlineErrorText}>{error}</Text>
+          <TouchableOpacity onPress={() => loadStandings(selectedLeague, true)}>
+            <Text style={styles.inlineRetryText}>Thử lại</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       {loading ? (
-        <ActivityIndicator size="large" color="#00E676" style={{ marginTop: 40 }} />
+        <ActivityIndicator size="large" color="#00E676" style={styles.loader} />
+      ) : error && standings.length === 0 ? (
+        <View style={styles.errorBox}>
+          <Text style={styles.errorText}>{error}</Text>
+          <TouchableOpacity
+            style={styles.retryBtn}
+            activeOpacity={0.75}
+            onPress={() => loadStandings(selectedLeague, true)}
+          >
+            <Text style={styles.retryBtnText}>Thử lại</Text>
+          </TouchableOpacity>
+        </View>
       ) : (
         <FlatList
           data={standings}
           keyExtractor={(item) => item.team.id.toString()}
-          ListHeaderComponent={renderHeader}
-          stickyHeaderIndices={[0]}
+          ListHeaderComponent={standings.length > 0 ? renderHeader : undefined}
+          stickyHeaderIndices={standings.length > 0 ? [0] : undefined}
+          onRefresh={() => loadStandings(selectedLeague, true)}
+          refreshing={refreshing}
           renderItem={({ item }) => (
             <StandingsTableRow
               item={item}
               totalTeams={standings.length}
-              isChampionsLeague={selectedLeague === 'CL'}
+              isUefaLeaguePhase={isUefaLeaguePhase}
               onPress={() =>
                 onSelectTeam?.(item.team.id, item.team.name, item.team.crest)
               }
             />
           )}
+          ListEmptyComponent={
+            <Text style={styles.emptyText}>Chưa có dữ liệu bảng xếp hạng.</Text>
+          }
           ListFooterComponent={
-            <View style={styles.legendFooter}>
-              <View style={styles.legendItem}>
-                <View style={[styles.dot, { backgroundColor: '#00E676' }]} />
-                <Text style={styles.legendText}>
-                  {selectedLeague === 'CL' ? 'Vòng 1/8' : 'Champions League'}
-                </Text>
+            standings.length > 0 ? (
+              <View style={styles.legendFooter}>
+                <View style={styles.legendItem}>
+                  <View style={[styles.dot, styles.dotGreen]} />
+                  <Text style={styles.legendText}>
+                    {isUefaLeaguePhase ? 'Vòng 1/8' : 'Champions League'}
+                  </Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <View style={[styles.dot, styles.dotBlue]} />
+                  <Text style={styles.legendText}>
+                    {isUefaLeaguePhase ? 'Play-off' : 'Europa / Conference'}
+                  </Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <View style={[styles.dot, styles.dotRed]} />
+                  <Text style={styles.legendText}>
+                    {isUefaLeaguePhase ? 'Bị loại' : 'Xuống hạng'}
+                  </Text>
+                </View>
               </View>
-              <View style={styles.legendItem}>
-                <View style={[styles.dot, { backgroundColor: '#38BDF8' }]} />
-                <Text style={styles.legendText}>
-                  {selectedLeague === 'CL' ? 'Play-off' : 'Europa / Conference'}
-                </Text>
-              </View>
-              <View style={styles.legendItem}>
-                <View style={[styles.dot, { backgroundColor: '#FF5252' }]} />
-                <Text style={styles.legendText}>
-                  {selectedLeague === 'CL' ? 'Bị loại' : 'Xuống hạng'}
-                </Text>
-              </View>
-            </View>
+            ) : undefined
           }
         />
       )}
@@ -138,6 +192,38 @@ const styles = StyleSheet.create({
   activeLeagueChip: { backgroundColor: '#00E676', borderColor: '#00E676' },
   leagueText: { fontSize: 11.5, fontWeight: '600', color: '#999999' },
   activeLeagueText: { color: '#121212', fontWeight: '700' },
+  loader: { marginTop: 40 },
+  inlineErrorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#2A1818',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#FF525244',
+  },
+  inlineErrorText: { color: '#FCA5A5', fontSize: 11.5, flex: 1, marginRight: 10 },
+  inlineRetryText: { color: '#00E676', fontSize: 12, fontWeight: '700' },
+  errorBox: {
+    margin: 16,
+    padding: 18,
+    backgroundColor: '#1A1A1A',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#2E2E2E',
+    alignItems: 'center',
+    gap: 12,
+  },
+  errorText: { color: '#CBD5E1', fontSize: 13, textAlign: 'center', lineHeight: 19 },
+  retryBtn: {
+    backgroundColor: '#00E676',
+    paddingHorizontal: 18,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  retryBtnText: { color: '#121212', fontSize: 13, fontWeight: '700' },
+  emptyText: { color: '#777777', textAlign: 'center', marginTop: 40, fontSize: 13 },
   tableHeader: {
     flexDirection: 'row',
     backgroundColor: '#161616',
@@ -156,5 +242,8 @@ const styles = StyleSheet.create({
   legendFooter: { flexDirection: 'row', justifyContent: 'space-around', paddingVertical: 14 },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   dot: { width: 8, height: 8, borderRadius: 4 },
+  dotGreen: { backgroundColor: '#00E676' },
+  dotBlue: { backgroundColor: '#38BDF8' },
+  dotRed: { backgroundColor: '#FF5252' },
   legendText: { color: '#888888', fontSize: 11 },
 });

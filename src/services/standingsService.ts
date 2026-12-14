@@ -14,22 +14,27 @@ export const STANDINGS_LEAGUES = [
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const standingsCache: Record<string, { rows: StandingRow[]; updatedAt: number }> = {};
-const inflightRequests: Record<string, Promise<StandingRow[]> | undefined> = {};
+export interface StandingsFetchResult {
+  rows: StandingRow[];
+  error: string | null;
+}
 
-export const fetchLeagueStandings = async (
+const inflightRequests: Record<string, Promise<StandingsFetchResult> | undefined> = {};
+
+export const fetchLeagueStandingsWithStatus = async (
   leagueCode: string,
   forceRefresh = false
-): Promise<StandingRow[]> => {
+): Promise<StandingsFetchResult> => {
   const cached = standingsCache[leagueCode];
   if (!forceRefresh && cached && Date.now() - cached.updatedAt < CACHE_TTL_MS) {
-    return cached.rows;
+    return { rows: cached.rows, error: null };
   }
 
   if (inflightRequests[leagueCode]) {
     return inflightRequests[leagueCode]!;
   }
 
-  const request = (async () => {
+  const request = (async (): Promise<StandingsFetchResult> => {
     try {
       const response = await fetch(
         `https://api.football-data.org/v4/competitions/${leagueCode}/standings`,
@@ -37,7 +42,11 @@ export const fetchLeagueStandings = async (
       );
 
       if (!response.ok) {
-        return cached?.rows || [];
+        const message =
+          response.status === 429
+            ? 'API bảng xếp hạng đang giới hạn lượt gọi, vui lòng thử lại sau ít phút.'
+            : `Không thể tải bảng xếp hạng (HTTP ${response.status}).`;
+        return { rows: cached?.rows || [], error: message };
       }
 
       const data = await response.json();
@@ -48,10 +57,13 @@ export const fetchLeagueStandings = async (
       if (table.length > 0) {
         standingsCache[leagueCode] = { rows: table, updatedAt: Date.now() };
       }
-      return table;
+      return { rows: table, error: null };
     } catch (error) {
       console.error('Lỗi lấy bảng xếp hạng:', error);
-      return cached?.rows || [];
+      return {
+        rows: cached?.rows || [],
+        error: 'Không thể kết nối máy chủ. Vui lòng kiểm tra kết nối mạng.',
+      };
     } finally {
       delete inflightRequests[leagueCode];
     }
@@ -59,4 +71,12 @@ export const fetchLeagueStandings = async (
 
   inflightRequests[leagueCode] = request;
   return request;
+};
+
+export const fetchLeagueStandings = async (
+  leagueCode: string,
+  forceRefresh = false
+): Promise<StandingRow[]> => {
+  const result = await fetchLeagueStandingsWithStatus(leagueCode, forceRefresh);
+  return result.rows;
 };

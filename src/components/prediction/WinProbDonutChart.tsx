@@ -1,6 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, G } from 'react-native-svg';
+import { probToFairOdds } from '../../services/prediction/dixonColes';
 
 interface WinProbDonutChartProps {
   homeTeam: string;
@@ -79,6 +80,7 @@ export const WinProbDonutChart: React.FC<WinProbDonutChartProps> = ({
               </Text>
             </View>
             <Text style={[styles.legendPct, { color: seg.color }]}>{seg.prob}%</Text>
+            <Text style={styles.fairOddsText}>Fair {probToFairOdds(seg.prob)}</Text>
           </View>
         ))}
       </View>
@@ -98,4 +100,5 @@ const styles = StyleSheet.create({
   dot: { width: 7, height: 7, borderRadius: 4 },
   legendName: { color: '#CBD5E1', fontSize: 11, fontWeight: '600', maxWidth: 72 },
   legendPct: { fontSize: 14, fontWeight: '800' },
+  fairOddsText: { color: '#64748B', fontSize: 10, fontWeight: '600', marginTop: 1 },
 });

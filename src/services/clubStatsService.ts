@@ -1,16 +1,12 @@
 import { SUPABASE_HEADERS, SUPABASE_URL } from '../config/supabase';
 import { Match } from '../types/football';
 import { TeamLineup } from '../types/matchDetail';
-import {
-  normalizePositionCode,
-  PlayerPositionCode,
-  POS_META,
-} from '../utils/playerPosition';
+import { normalizePositionCode, PlayerPositionCode } from '../utils/playerPosition';
 import { isSameClubName, isSamePlayerName, normalizeSearchText } from '../utils/textNormalize';
 import {
-  matchesResolvedTeam,
-  ResolvedTeamIdentity,
-  resolveTeamFromMap,
+    matchesResolvedTeam,
+    ResolvedTeamIdentity,
+    resolveTeamFromMap,
 } from './teamMapService';
 
 export interface ClubSeasonSummary {
@@ -35,9 +31,6 @@ export interface ClubPlayerItem {
   age?: number;
   photoUrl?: string;
 }
-
-const GENERIC_ROSTER_CODES = new Set<string>(['CB', 'CM', 'CF']);
-const squadCache = new Map<string, ClubPlayerItem[]>();
 
 const isSubRole = (raw?: string): boolean => {
   const s = (raw || '').trim().toUpperCase();
@@ -122,16 +115,21 @@ const fetchSquadFromPlayers = async (
 
   const appCount = new Map<number, number>();
   if (!usedView && pRows.length > 0) {
-    const ids = pRows.map((p: any) => p.player_id).join(',');
-    const sRes = await fetch(
-      `${SUPABASE_URL}/rest/v1/player_match_stats?player_id=in.(${ids})&select=player_id&limit=3000`,
-      { headers: SUPABASE_HEADERS }
-    );
-    if (sRes.ok) {
-      const sRows = await sRes.json();
-      sRows.forEach((r: { player_id: number }) => {
-        appCount.set(r.player_id, (appCount.get(r.player_id) || 0) + 1);
-      });
+    const validIds = pRows
+      .map((p: any) => Number(p.player_id))
+      .filter((id) => Number.isFinite(id) && id > 0);
+
+    if (validIds.length > 0) {
+      const sRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/player_match_stats?player_id=in.(${validIds.join(',')})&select=player_id&limit=3000`,
+        { headers: SUPABASE_HEADERS }
+      );
+      if (sRes.ok) {
+        const sRows = await sRes.json();
+        sRows.forEach((r: { player_id: number }) => {
+          appCount.set(r.player_id, (appCount.get(r.player_id) || 0) + 1);
+        });
+      }
     }
   }
 
@@ -144,7 +142,7 @@ const fetchSquadFromPlayers = async (
     return {
       id: pid,
       name: p.name,
-      number: p.jersey_number || 0,
+      number: Number(p.jersey_number) || 0,
       pos: normalizePositionCode(p.position_code),
       appearances: apps,
       nationality: p.nationality || undefined,
@@ -177,7 +175,7 @@ const mergeSquadFromLineups = async (
 ): Promise<void> => {
   const eventIds = matches
     .filter((m) => m.status === 'FINISHED')
-    .slice(0, 15)
+    .slice(-15)
     .map((m) => String(m.event_id).trim())
     .filter(Boolean);
 
@@ -206,7 +204,7 @@ const mergeSquadFromLineups = async (
       const existing = lineupAgg.get(key);
       if (existing) {
         existing.appearances += 1;
-        if (!existing.number && player.number) existing.number = player.number;
+        if (!existing.number && player.number) existing.number = Number(player.number) || 0;
         if (isStarter && validPos) {
           existing.startPosCounts.set(validPos, (existing.startPosCounts.get(validPos) || 0) + 1);
         }
@@ -214,9 +212,9 @@ const mergeSquadFromLineups = async (
         const startPosCounts = new Map<PlayerPositionCode, number>();
         if (isStarter && validPos) startPosCounts.set(validPos, 1);
         lineupAgg.set(key, {
-          id: player.id || lineupAgg.size + 100000,
+          id: Number(player.id) || lineupAgg.size + 100000,
           name: player.name,
-          number: player.number || 0,
+          number: Number(player.number) || 0,
           pos: validPos || normalizePositionCode(player.pos),
           appearances: 1,
           startPosCounts,
@@ -229,28 +227,21 @@ const mergeSquadFromLineups = async (
   });
 
   lineupAgg.forEach((lPlayer) => {
-    const primaryStartPos = getPrimaryStartPos(lPlayer.startPosCounts);
     const found = squadList.find((s) => isSamePlayerName(s.name, lPlayer.name));
-
     if (found) {
+      // Giữ nguyên 100% vị trí chính thức từ bảng players, chỉ bổ sung số trận/số áo nếu thiếu
       if (found.appearances === 0) found.appearances = lPlayer.appearances;
       if (!found.number && lPlayer.number) found.number = lPlayer.number;
-
-      // Tinh chỉnh từ mã chung (CB/CM/CF) sang vị trí sở trường cụ thể (LB/RB/CDM/CAM/LW/RW/ST)
-      if (
-        primaryStartPos &&
-        GENERIC_ROSTER_CODES.has(found.pos) &&
-        POS_META[primaryStartPos]?.group === POS_META[found.pos]?.group
-      ) {
-        found.pos = primaryStartPos;
-      }
-    } else {
-      const { startPosCounts: _ignored, ...cleanPlayer } = lPlayer;
-      squadList.push({
-        ...cleanPlayer,
-        pos: primaryStartPos || lPlayer.pos,
-      });
+      return;
     }
+
+    // Chỉ dùng vị trí từ match_lineups cho cầu thủ trẻ chưa có hồ sơ trong bảng players
+    const { startPosCounts, ...cleanPlayer } = lPlayer;
+    const primaryStartPos = getPrimaryStartPos(startPosCounts);
+    squadList.push({
+      ...cleanPlayer,
+      pos: primaryStartPos || lPlayer.pos,
+    });
   });
 };
 
@@ -265,48 +256,40 @@ export const fetchClubSquadFromLineups = async (
   const squadList = await fetchSquadFromPlayers(identity).catch(() => []);
   await mergeSquadFromLineups(matches, identity, squadList).catch(() => {});
 
-  identity.normalizedNames.forEach((normName) => {
-    squadCache.set(normName, squadList);
-  });
-
   return squadList;
 };
 
-export const resolveOfficialPlayerPosition = async (
+export const resolveOfficialPlayerProfile = async (
   playerId?: number,
   playerName?: string,
   teamName?: string
-): Promise<PlayerPositionCode | null> => {
-  // 1. Ưu tiên lấy từ cache đội hình CLB đã chuẩn hóa để đồng bộ 100% giữa ClubSquadTab và PlayerDetailScreen
-  if (teamName) {
-    const cachedSquad = squadCache.get(normalizeSearchText(teamName));
-    if (cachedSquad) {
-      const hit =
-        (playerId && cachedSquad.find((p) => p.id === playerId)) ||
-        (playerName && cachedSquad.find((p) => isSamePlayerName(p.name, playerName)));
-      if (hit) return hit.pos;
-    }
-  }
+): Promise<Partial<ClubPlayerItem> | null> => {
+  const mapRow = (r: any): Partial<ClubPlayerItem> => ({
+    id: Number(r.player_id) || undefined,
+    name: r.name || undefined,
+    number: Number(r.jersey_number) || undefined,
+    pos: r.position_code ? normalizePositionCode(r.position_code) : undefined,
+    nationality: r.nationality || undefined,
+    age: r.age || undefined,
+    photoUrl: r.photo_url || undefined,
+  });
 
-  // 2. Tra cứu trực tiếp bảng players trong Supabase
   try {
     if (playerId && playerId > 0 && playerId < 100000) {
       const byIdRes = await fetch(
-        `${SUPABASE_URL}/rest/v1/players?player_id=eq.${playerId}&select=position_code&limit=1`,
+        `${SUPABASE_URL}/rest/v1/players?player_id=eq.${playerId}&select=*&limit=1`,
         { headers: SUPABASE_HEADERS }
       );
       if (byIdRes.ok) {
         const rows = await byIdRes.json();
-        if (Array.isArray(rows) && rows[0]?.position_code) {
-          return normalizePositionCode(rows[0].position_code);
-        }
+        if (Array.isArray(rows) && rows[0]) return mapRow(rows[0]);
       }
     }
 
     if (playerName?.trim()) {
       const cleanName = playerName.replace(/[",()]/g, '').trim();
       const byNameRes = await fetch(
-        `${SUPABASE_URL}/rest/v1/players?name=ilike.*${encodeURIComponent(cleanName)}*&select=name,team_name,position_code&limit=10`,
+        `${SUPABASE_URL}/rest/v1/players?name=ilike.*${encodeURIComponent(cleanName)}*&select=*&limit=10`,
         { headers: SUPABASE_HEADERS }
       );
       if (byNameRes.ok) {
@@ -319,13 +302,20 @@ export const resolveOfficialPlayerPosition = async (
                 (!teamName || isSameClubName(r.team_name, teamName))
             ) || rows.find((r: any) => isSamePlayerName(r.name, playerName));
 
-          if (exact?.position_code) {
-            return normalizePositionCode(exact.position_code);
-          }
+          if (exact) return mapRow(exact);
         }
       }
     }
   } catch {}
 
   return null;
+};
+
+export const resolveOfficialPlayerPosition = async (
+  playerId?: number,
+  playerName?: string,
+  teamName?: string
+): Promise<PlayerPositionCode | null> => {
+  const profile = await resolveOfficialPlayerProfile(playerId, playerName, teamName);
+  return profile?.pos || null;
 };

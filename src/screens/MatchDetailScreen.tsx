@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   ScrollView,
@@ -13,13 +13,18 @@ import { AppIcon, IconName } from '../components/common/AppIcon';
 import { MatchEventsTab } from '../components/match/MatchEventsTab';
 import { MatchLineupsTab } from '../components/match/MatchLineupsTab';
 import { MatchPredictionCard } from '../components/match/MatchPredictionCard';
-import {
-  formatStatusLabel,
-  isMatchCancelledOrPostponed,
-  MatchScoreboard,
-} from '../components/match/MatchScoreboard';
+import { MatchScoreboard } from '../components/match/MatchScoreboard';
 import { MatchStatsTab } from '../components/match/MatchStatsTab';
 import { MatchTacticsTab } from '../components/match/MatchTacticsTab';
+import { PostMatchAuditCard } from '../components/prediction/PostMatchAuditCard';
+import { PreMatchFormH2HTab } from '../components/prediction/PreMatchFormH2HTab';
+import { PreMatchPlayersTab } from '../components/prediction/PreMatchPlayersTab';
+import {
+  formatMatchStatusLabel,
+  isCancelledOrPostponedStatus,
+  isFinishedStatus,
+  isLiveStatus,
+} from '../constants/matchStatus';
 import {
   getMatchEventsFromSupabase,
   getMatchLineupsFromSupabase,
@@ -39,12 +44,20 @@ interface MatchDetailProps {
 }
 
 type DetailTab = 'STATS' | 'TACTICS' | 'EVENTS' | 'LINEUPS';
+type PreMatchTab = 'PREDICTION' | 'FORM_H2H' | 'PLAYERS' | 'TACTICS';
 
 const TABS: Array<{ key: DetailTab; label: string; icon: IconName }> = [
   { key: 'STATS', label: 'Thông số', icon: 'chart' },
   { key: 'TACTICS', label: 'Chiến thuật', icon: 'tactics' },
   { key: 'EVENTS', label: 'Diễn biến', icon: 'clock' },
   { key: 'LINEUPS', label: 'Đội hình', icon: 'jersey' },
+];
+
+const PRE_MATCH_TABS: Array<{ key: PreMatchTab; label: string; icon: IconName }> = [
+  { key: 'PREDICTION', label: 'Dự đoán', icon: 'brain' },
+  { key: 'FORM_H2H', label: 'Phong độ', icon: 'chart' },
+  { key: 'PLAYERS', label: 'Nhân sự', icon: 'jersey' },
+  { key: 'TACTICS', label: 'Chiến thuật', icon: 'tactics' },
 ];
 
 export const MatchDetailScreen: React.FC<MatchDetailProps> = ({
@@ -55,19 +68,24 @@ export const MatchDetailScreen: React.FC<MatchDetailProps> = ({
   onSelectPlayer,
 }) => {
   const [activeTab, setActiveTab] = useState<DetailTab>('STATS');
+  const [preMatchTab, setPreMatchTab] = useState<PreMatchTab>('PREDICTION');
+  const [preMatchXg, setPreMatchXg] = useState<{ home: number; away: number }>({
+    home: 1.4,
+    away: 1.1,
+  });
   const [stats, setStats] = useState<MatchStats | null>(null);
+  const handleExpectedGoalsReady = useCallback((home: number, away: number) => {
+    setPreMatchXg((prev) =>
+      prev.home === home && prev.away === away ? prev : { home, away }
+    );
+  }, []);
   const [events, setEvents] = useState<MatchEventItem[]>([]);
   const [lineups, setLineups] = useState<TeamLineup[]>([]);
   const [teamIdentities, setTeamIdentities] = useState<MatchTeamIdentities | undefined>();
   const [loading, setLoading] = useState(false);
 
-  const normalizedStatus = String(match.status || '').trim().toUpperCase();
-  const isFinishedOrLive =
-    normalizedStatus === 'IN_PLAY' ||
-    normalizedStatus === 'PAUSED' ||
-    normalizedStatus === 'HALFTIME' ||
-    normalizedStatus === 'FINISHED';
-  const isCancelledOrPostponed = isMatchCancelledOrPostponed(normalizedStatus);
+  const isFinishedOrLive = isLiveStatus(match.status) || isFinishedStatus(match.status);
+  const isCancelledOrPostponed = isCancelledOrPostponedStatus(match.status);
 
   const matchDate = match.match_time
     ? new Date(match.match_time).toLocaleDateString('vi-VN', {
@@ -83,6 +101,7 @@ export const MatchDetailScreen: React.FC<MatchDetailProps> = ({
     let isMounted = true;
 
     setActiveTab('STATS');
+    setPreMatchTab('PREDICTION');
     setStats(null);
     setEvents([]);
     setLineups([]);
@@ -137,7 +156,7 @@ export const MatchDetailScreen: React.FC<MatchDetailProps> = ({
         <Text style={styles.headerTitle} numberOfLines={1}>
           {match.league || 'Chi tiết trận đấu'}
         </Text>
-        <View style={{ width: 74 }} />
+        <View style={styles.headerSpacer} />
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
@@ -175,11 +194,16 @@ export const MatchDetailScreen: React.FC<MatchDetailProps> = ({
             ) : (
               <>
                 {activeTab === 'STATS' && (
-                  <MatchStatsTab
-                    stats={stats}
-                    homeName={match.home_team}
-                    awayName={match.away_team}
-                  />
+                  <>
+                    <MatchStatsTab
+                      stats={stats}
+                      homeName={match.home_team}
+                      awayName={match.away_team}
+                    />
+                    {isFinishedStatus(match.status) && (
+                      <PostMatchAuditCard match={match} allMatches={allMatches} />
+                    )}
+                  </>
                 )}
                 {activeTab === 'TACTICS' && (
                   <MatchTacticsTab
@@ -200,7 +224,7 @@ export const MatchDetailScreen: React.FC<MatchDetailProps> = ({
         ) : isCancelledOrPostponed ? (
           <View style={styles.noticeBox}>
             <Text style={styles.noticeTitle}>
-              Trận đấu đang ở trạng thái: {formatStatusLabel(normalizedStatus)}
+              Trận đấu đang ở trạng thái: {formatMatchStatusLabel(match.status)}
             </Text>
             <Text style={styles.noticeText}>
               Mô hình dự đoán tỷ số và dữ liệu trực tiếp tạm ẩn cho đến khi ban tổ chức cập nhật
@@ -208,7 +232,54 @@ export const MatchDetailScreen: React.FC<MatchDetailProps> = ({
             </Text>
           </View>
         ) : (
-          <MatchPredictionCard match={match} allMatches={allMatches} />
+          <>
+            <View style={styles.tabBar}>
+              {PRE_MATCH_TABS.map((t) => {
+                const isActive = preMatchTab === t.key;
+                return (
+                  <TouchableOpacity
+                    key={t.key}
+                    style={[styles.tab, isActive && styles.activeTab]}
+                    onPress={() => setPreMatchTab(t.key)}
+                  >
+                    <AppIcon name={t.icon} size={13} color={isActive ? '#00E676' : '#777'} />
+                    <Text style={[styles.tabText, isActive && styles.activeTabText]}>
+                      {t.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {preMatchTab === 'PREDICTION' && (
+              <MatchPredictionCard
+                match={match}
+                allMatches={allMatches}
+                onExpectedGoalsReady={handleExpectedGoalsReady}
+              />
+            )}
+            {preMatchTab === 'FORM_H2H' && (
+              <PreMatchFormH2HTab match={match} allMatches={allMatches} />
+            )}
+            {preMatchTab === 'PLAYERS' && (
+              <PreMatchPlayersTab
+                match={match}
+                allMatches={allMatches}
+                homeXg={preMatchXg.home}
+                awayXg={preMatchXg.away}
+                onSelectPlayer={onSelectPlayer}
+              />
+            )}
+            {preMatchTab === 'TACTICS' && (
+              <MatchTacticsTab
+                match={match}
+                stats={null}
+                events={[]}
+                lineups={[]}
+                teamIdentities={teamIdentities}
+              />
+            )}
+          </>
         )}
       </ScrollView>
     </SafeAreaView>
@@ -230,6 +301,7 @@ const styles = StyleSheet.create({
   backBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, width: 74 },
   backText: { color: '#00E676', fontSize: 14, fontWeight: '600' },
   headerTitle: { color: '#FFF', fontSize: 15, fontWeight: '700', flex: 1, textAlign: 'center' },
+  headerSpacer: { width: 74 },
   content: { padding: 12 },
   tabBar: {
     flexDirection: 'row',

@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-    ActivityIndicator,
-    FlatList,
-    Modal,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  FlatList,
+  Modal,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { fetchAllPlayersAnalyticsPool, filterPlayersPool } from '../../services/playerPoolService';
@@ -33,7 +33,15 @@ export const PlayerSearchModal: React.FC<PlayerSearchModalProps> = ({
   const [pool, setPool] = useState<PlayerAnalyticsProfile[]>([]);
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [pos, setPos] = useState('ALL');
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQuery(query);
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [query]);
 
   useEffect(() => {
     if (!visible) return;
@@ -51,10 +59,10 @@ export const PlayerSearchModal: React.FC<PlayerSearchModalProps> = ({
   }, [visible, allMatches]);
 
   const results = useMemo(() => {
-    return filterPlayersPool(pool, query, pos)
+    return filterPlayersPool(pool, debouncedQuery, pos)
       .sort((a, b) => b.goals + b.assists - (a.goals + a.assists) || b.seasonRating - a.seasonRating)
       .slice(0, 150);
-  }, [pool, query, pos]);
+  }, [pool, debouncedQuery, pos]);
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -98,12 +106,16 @@ export const PlayerSearchModal: React.FC<PlayerSearchModalProps> = ({
         </View>
 
         {loading ? (
-          <ActivityIndicator size="large" color="#00E676" style={{ marginTop: 40 }} />
+          <ActivityIndicator size="large" color="#00E676" style={styles.loader} />
         ) : (
           <FlatList
             data={results}
             keyExtractor={(item) => item.id}
-            contentContainerStyle={{ padding: 12 }}
+            contentContainerStyle={styles.listContent}
+            keyboardShouldPersistTaps="handled"
+            initialNumToRender={15}
+            maxToRenderPerBatch={15}
+            windowSize={7}
             renderItem={({ item }) => (
               <TouchableOpacity
                 style={styles.row}
@@ -112,7 +124,7 @@ export const PlayerSearchModal: React.FC<PlayerSearchModalProps> = ({
                   onSelectPlayer(item);
                 }}
               >
-                <View style={{ flex: 1 }}>
+                <View style={styles.itemMain}>
                   <Text style={styles.name}>
                     {item.name} <Text style={styles.posTag}>({item.pos})</Text>
                   </Text>
@@ -144,6 +156,9 @@ const styles = StyleSheet.create({
   activePos: { backgroundColor: '#00E676', borderColor: '#00E676' },
   posText: { color: '#94A3B8', fontSize: 12, fontWeight: '600' },
   activePosText: { color: '#121212', fontWeight: '700' },
+  loader: { marginTop: 40 },
+  listContent: { padding: 12 },
+  itemMain: { flex: 1 },
   row: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#1A1A1A', padding: 12, borderRadius: 10, marginBottom: 8, borderWidth: 1, borderColor: '#242424' },
   name: { color: '#FFF', fontSize: 14, fontWeight: '700' },
   posTag: { color: '#38BDF8', fontSize: 12 },

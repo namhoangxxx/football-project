@@ -1,5 +1,6 @@
 import { SUPABASE_HEADERS, SUPABASE_URL } from '../config/supabase';
 import { Match } from '../types/football';
+import { MatchOddsRow } from '../types/prediction';
 import { isSameClubName } from '../utils/textNormalize';
 import { fetchClubMatchesFromSupabase } from './footballApi';
 import { getFullSeasonMatches } from './seasonHistoryService';
@@ -17,6 +18,7 @@ export interface TeamXgMap {
 export interface ExpandedPredictionData {
   matches: Match[];
   xgMap: TeamXgMap;
+  matchOdds: MatchOddsRow | null;
 }
 
 function sortMatchesByTimeDesc(list: Match[]): Match[] {
@@ -44,12 +46,31 @@ function mergeMatches(lists: Match[][]): Match[] {
  * 1. Hợp nhất toàn bộ trận mùa giải + lịch sử riêng của 2 CLB từ Supabase
  * 2. Lấy thống kê từ bảng match_details cho tối đa 15 trận gần nhất mỗi đội + các trận H2H
  */
+export async function fetchMatchOddsFromSupabase(
+  eventId?: string | number
+): Promise<MatchOddsRow | null> {
+  if (!eventId) return null;
+  try {
+    const cleanId = encodeURIComponent(String(eventId).trim());
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/match_odds?event_id=eq.${cleanId}&select=*&limit=1`,
+      { headers: SUPABASE_HEADERS }
+    );
+    if (!res.ok) return null;
+    const rows = await res.json();
+    return Array.isArray(rows) && rows.length > 0 ? (rows[0] as MatchOddsRow) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchExpandedPredictionData(
   homeTeam: string,
   awayTeam: string,
   allMatches: Match[],
   homeTeamId = 0,
-  awayTeamId = 0
+  awayTeamId = 0,
+  targetEventId?: string | number
 ): Promise<ExpandedPredictionData> {
   let pool = await getFullSeasonMatches(allMatches);
 
@@ -97,17 +118,20 @@ export async function fetchExpandedPredictionData(
   );
 
   if (relevantIds.length === 0) {
-    return { matches: pool, xgMap: {} };
+    const matchOdds = await fetchMatchOddsFromSupabase(targetEventId);
+    return { matches: pool, xgMap: {}, matchOdds };
   }
 
   try {
     const idList = relevantIds.join(',');
     // Dùng select=* để tránh lỗi HTTP 400 nếu bảng match_details không có cột home_xg/away_xg
-    const res = await fetch(
-      `${SUPABASE_URL}/rest/v1/match_details?event_id=in.(${idList})&select=*`,
-      { headers: SUPABASE_HEADERS }
-    );
-    if (!res.ok) return { matches: pool, xgMap: {} };
+    const [res, matchOdds] = await Promise.all([
+      fetch(`${SUPABASE_URL}/rest/v1/match_details?event_id=in.(${idList})&select=*`, {
+        headers: SUPABASE_HEADERS,
+      }),
+      fetchMatchOddsFromSupabase(targetEventId),
+    ]);
+    if (!res.ok) return { matches: pool, xgMap: {}, matchOdds };
 
     const rows = await res.json();
     const xgMap: TeamXgMap = {};
@@ -141,9 +165,9 @@ export async function fetchExpandedPredictionData(
       }
     }
 
-    return { matches: pool, xgMap };
+    return { matches: pool, xgMap, matchOdds };
   } catch {
-    return { matches: pool, xgMap: {} };
+    return { matches: pool, xgMap: {}, matchOdds: null };
   }
 }
 

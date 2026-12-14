@@ -44,7 +44,7 @@ const extractColumnStrings = (val: unknown): string[] => {
   return [];
 };
 
-const loadTeamMap = async (): Promise<Record<string, any>[]> => {
+export const loadTeamMap = async (): Promise<Record<string, any>[]> => {
   if (cachedTeamMap) return cachedTeamMap;
   if (pendingRequest) return pendingRequest;
 

@@ -1,8 +1,33 @@
 import { Share } from 'react-native';
+import { formatHandicapLabel } from '../services/prediction/dixonColes';
+import { MatchPredictionResult } from '../services/predictionEngine';
 import { Match } from '../types/football';
 import { PlayerAnalyticsProfile } from '../types/playerAnalytics';
 import { MatchTacticalReport } from '../types/tactical';
 import { normalizePositionCode, POS_META } from './playerPosition';
+
+export async function shareMatchPredictionReport(
+  match: Match,
+  prediction: MatchPredictionResult
+): Promise<void> {
+  const insightsText = prediction.insights.map((line) => `• ${line}`).join('\n');
+  const message = [
+    `🤖 [BALLMETRICS] DỰ ĐOÁN TRƯỚC TRẬN`,
+    `⚽ ${match.home_team} vs ${match.away_team} (${match.league || 'Giải đấu'})`,
+    ``,
+    `📊 Xác suất 1X2: ${prediction.homeWinProb}% - ${prediction.drawProb}% - ${prediction.awayWinProb}%`,
+    `🎯 xG Kỳ vọng: ${prediction.homeExpectedGoals.toFixed(2)} - ${prediction.awayExpectedGoals.toFixed(2)}`,
+    `⚖️ Chấp cân bằng: ${match.home_team} ${formatHandicapLabel(prediction.fairHandicapLine)} | Mốc bàn: ${prediction.fairGoalLine}`,
+    `🔥 Tỷ số sáng nhất: ${prediction.mostLikelyScore} | Tài 2.5: ${prediction.over25Prob}% | BTTS: ${prediction.bttsProb}%`,
+    ``,
+    `🧠 Phân tích:`,
+    insightsText,
+    ``,
+    `#BallMetrics #MatchPrediction #xG`,
+  ].join('\n');
+
+  await Share.share({ message });
+}
 
 export async function shareMatchTacticalReport(
   match: Match,
