@@ -14,6 +14,7 @@ import { ClubSquadTab, SelectedPlayerPayload } from '../components/club/ClubSqua
 import { ClubStatsTab } from '../components/club/ClubStatsTab';
 import { AppIcon, IconName } from '../components/common/AppIcon';
 import { MatchCard } from '../components/common/MatchCard';
+import { isFinishedStatus } from '../constants/matchStatus';
 import { useFavorites } from '../context/FavoritesContext';
 import { fetchClubMatchesFromSupabase } from '../services/footballApi';
 import { Match } from '../types/football';
@@ -84,6 +85,15 @@ export const ClubDetailScreen: React.FC<ClubDetailProps> = ({
     () => buildClubTimeline(matches),
     [matches]
   );
+
+  const recentFinishedMatches = useMemo(() => {
+    return [...matches]
+      .filter((m) => isFinishedStatus(m.status))
+      .sort(
+        (a, b) =>
+          new Date(b.match_time || 0).getTime() - new Date(a.match_time || 0).getTime()
+      );
+  }, [matches]);
 
   const scrollToAnchorPosition = useCallback(() => {
     if (userScrolledRef.current || anchorYRef.current == null) return;
@@ -190,7 +200,11 @@ export const ClubDetailScreen: React.FC<ClubDetailProps> = ({
             )}
           </ScrollView>
         ) : activeTab === 'STATS' ? (
-          <ClubStatsTab matches={sortedMatches} teamId={teamId} teamName={teamName} />
+          <ClubStatsTab
+            matches={recentFinishedMatches}
+            teamId={teamId}
+            teamName={teamName}
+          />
         ) : (
           <ClubSquadTab
             matches={sortedMatches}

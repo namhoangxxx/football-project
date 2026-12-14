@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, BackHandler, StatusBar, StyleSheet } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { SelectedPlayerPayload } from './src/components/club/ClubSquadTab';
+import { HomeTabType } from './src/components/home/HomeHeaderTabs';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { FavoritesProvider } from './src/context/FavoritesContext';
+import { UserProfileProvider } from './src/context/UserProfileContext';
 import { AuthScreen } from './src/screens/AuthScreen';
 import { ClubDetailScreen } from './src/screens/ClubDetailScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
@@ -14,9 +16,9 @@ import { fetchMatchesWithStatus } from './src/services/footballApi';
 import { Match } from './src/types/football';
 
 type RouteEntry =
-  | { type: 'MATCH'; match: Match }
-  | { type: 'CLUB'; teamId: number; teamName: string; logoUrl?: string }
-  | { type: 'PLAYER'; player: SelectedPlayerPayload };
+  | { type: 'MATCH'; match: Match; returnTab?: HomeTabType }
+  | { type: 'CLUB'; teamId: number; teamName: string; logoUrl?: string; returnTab?: HomeTabType }
+  | { type: 'PLAYER'; player: SelectedPlayerPayload; returnTab?: HomeTabType };
 
 type PendingOtpState = {
   email: string;
@@ -33,6 +35,7 @@ function AppContent() {
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [routeStack, setRouteStack] = useState<RouteEntry[]>([]);
+  const [currentHomeTab, setCurrentHomeTab] = useState<HomeTabType>('FINISHED');
 
   useEffect(() => {
     if (session) {
@@ -51,7 +54,13 @@ function AppContent() {
   }, []);
 
   const popRoute = useCallback(() => {
-    setRouteStack((prev) => prev.slice(0, -1));
+    setRouteStack((prev) => {
+      const top = prev[prev.length - 1];
+      if (top?.returnTab) {
+        setCurrentHomeTab(top.returnTab);
+      }
+      return prev.slice(0, -1);
+    });
   }, []);
 
   useEffect(() => {
@@ -139,6 +148,7 @@ function AppContent() {
         pos={p.pos}
         allMatches={matches}
         onBack={popRoute}
+        onRequireAuth={handleRequireAuth}
       />
     );
   }
@@ -150,9 +160,21 @@ function AppContent() {
         allMatches={matches}
         onBack={popRoute}
         onSelectClub={(teamId, teamName, logoUrl) =>
-          pushRoute({ type: 'CLUB', teamId, teamName, logoUrl })
+          pushRoute({
+            type: 'CLUB',
+            teamId,
+            teamName,
+            logoUrl,
+            returnTab: activeRoute.returnTab,
+          })
         }
-        onSelectPlayer={(player) => pushRoute({ type: 'PLAYER', player })}
+        onSelectPlayer={(player) =>
+          pushRoute({
+            type: 'PLAYER',
+            player,
+            returnTab: activeRoute.returnTab,
+          })
+        }
         onRequireAuth={handleRequireAuth}
       />
     );
@@ -165,8 +187,20 @@ function AppContent() {
         teamName={activeRoute.teamName}
         logoUrl={activeRoute.logoUrl}
         onBack={popRoute}
-        onSelectMatch={(match) => pushRoute({ type: 'MATCH', match })}
-        onSelectPlayer={(player) => pushRoute({ type: 'PLAYER', player })}
+        onSelectMatch={(match) =>
+          pushRoute({
+            type: 'MATCH',
+            match,
+            returnTab: activeRoute.returnTab,
+          })
+        }
+        onSelectPlayer={(player) =>
+          pushRoute({
+            type: 'PLAYER',
+            player,
+            returnTab: activeRoute.returnTab,
+          })
+        }
         onRequireAuth={handleRequireAuth}
       />
     );
@@ -178,13 +212,25 @@ function AppContent() {
       loading={loading}
       refreshing={refreshing}
       loadError={loadError}
+      initialTab={currentHomeTab}
+      onTabChange={setCurrentHomeTab}
       onRefresh={() => loadMatches(true)}
       onRetry={() => loadMatches(false)}
-      onSelectMatch={(match) => pushRoute({ type: 'MATCH', match })}
-      onSelectClub={(teamId, teamName, logoUrl) =>
-        pushRoute({ type: 'CLUB', teamId, teamName, logoUrl })
+      onSelectMatch={(match, fromTab) =>
+        pushRoute({ type: 'MATCH', match, returnTab: fromTab ?? currentHomeTab })
       }
-      onSelectPlayer={(player) => pushRoute({ type: 'PLAYER', player })}
+      onSelectClub={(teamId, teamName, logoUrl, fromTab) =>
+        pushRoute({
+          type: 'CLUB',
+          teamId,
+          teamName,
+          logoUrl,
+          returnTab: fromTab ?? currentHomeTab,
+        })
+      }
+      onSelectPlayer={(player, fromTab) =>
+        pushRoute({ type: 'PLAYER', player, returnTab: fromTab ?? currentHomeTab })
+      }
       onRequireAuth={handleRequireAuth}
     />
   );
@@ -194,9 +240,11 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <AuthProvider>
-        <FavoritesProvider>
-          <AppContent />
-        </FavoritesProvider>
+        <UserProfileProvider>
+          <FavoritesProvider>
+            <AppContent />
+          </FavoritesProvider>
+        </UserProfileProvider>
       </AuthProvider>
     </SafeAreaProvider>
   );

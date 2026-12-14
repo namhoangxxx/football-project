@@ -39,11 +39,13 @@ interface HomeScreenProps {
   loading: boolean;
   refreshing: boolean;
   loadError: string | null;
+  initialTab?: HomeTabType;
+  onTabChange?: (tab: HomeTabType) => void;
   onRefresh: () => void;
   onRetry: () => void;
-  onSelectMatch: (match: Match) => void;
-  onSelectClub: (teamId: number, teamName: string, logoUrl?: string) => void;
-  onSelectPlayer: (player: SelectedPlayerPayload) => void;
+  onSelectMatch: (match: Match, fromTab?: HomeTabType) => void;
+  onSelectClub: (teamId: number, teamName: string, logoUrl?: string, fromTab?: HomeTabType) => void;
+  onSelectPlayer: (player: SelectedPlayerPayload, fromTab?: HomeTabType) => void;
   onRequireAuth: () => void;
 }
 
@@ -52,6 +54,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   loading,
   refreshing,
   loadError,
+  initialTab,
+  onTabChange,
   onRefresh,
   onRetry,
   onSelectMatch,
@@ -63,12 +67,48 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const { favorites, isFavorite } = useFavorites();
   const { displayName, defaultLeague } = useUserProfile();
 
-  const [activeTab, setActiveTab] = useState<HomeTabType>('FINISHED');
+  const [activeTab, setActiveTab] = useState<HomeTabType>(initialTab || 'FINISHED');
   const [selectedLeague, setSelectedLeague] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [playerSearchOpen, setPlayerSearchOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+
+  useEffect(() => {
+    if (initialTab && initialTab !== activeTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab, activeTab]);
+
+  const handleSelectTab = useCallback(
+    (tab: HomeTabType) => {
+      setActiveTab(tab);
+      onTabChange?.(tab);
+    },
+    [onTabChange]
+  );
+
+  const findClubLogo = useCallback(
+    (teamId: number, teamName: string): string | undefined => {
+      const targetName = String(teamName || '').trim().toLowerCase();
+      for (const m of matches) {
+        if (teamId && Number(m.home_team_id) === Number(teamId) && m.home_icon) {
+          return m.home_icon;
+        }
+        if (teamId && Number(m.away_team_id) === Number(teamId) && m.away_icon) {
+          return m.away_icon;
+        }
+        if (targetName && String(m.home_team || '').trim().toLowerCase() === targetName && m.home_icon) {
+          return m.home_icon;
+        }
+        if (targetName && String(m.away_team || '').trim().toLowerCase() === targetName && m.away_icon) {
+          return m.away_icon;
+        }
+      }
+      return undefined;
+    },
+    [matches]
+  );
 
   useEffect(() => {
     if (session) {
@@ -144,11 +184,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     ({ item }) => (
       <MatchCard
         item={item}
-        onPress={() => onSelectMatch(item)}
+        onPress={() => onSelectMatch(item, activeTab)}
         onRequireAuth={onRequireAuth}
       />
     ),
-    [onSelectMatch, onRequireAuth]
+    [onSelectMatch, onRequireAuth, activeTab]
   );
 
   return (
@@ -168,7 +208,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       <HomeHeaderTabs
         activeTab={activeTab}
         liveCount={liveCount}
-        onSelectTab={setActiveTab}
+        onSelectTab={handleSelectTab}
       />
 
       <TouchableOpacity
@@ -182,7 +222,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       </TouchableOpacity>
 
       {activeTab === 'STANDINGS' ? (
-        <StandingsScreen onSelectTeam={onSelectClub} />
+        <StandingsScreen
+          onSelectTeam={(teamId, teamName, logoUrl) =>
+            onSelectClub(teamId, teamName, logoUrl, activeTab)
+          }
+        />
       ) : (
         <>
           <MatchFilterBar
@@ -265,13 +309,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           onClose={() => setPlayerSearchOpen(false)}
           onSelectPlayer={(p) => {
             setPlayerSearchOpen(false);
-            onSelectPlayer({
-              id: Number(String(p.id).replace(/\D/g, '')) || 0,
-              name: p.name,
-              teamName: p.teamName,
-              number: p.number,
-              pos: p.pos,
-            });
+            onSelectPlayer(
+              {
+                id: Number(String(p.id).replace(/\D/g, '')) || 0,
+                name: p.name,
+                teamName: p.teamName,
+                number: p.number,
+                pos: p.pos,
+              },
+              activeTab
+            );
           }}
         />
       )}
@@ -288,8 +335,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           visible={profileOpen}
           matches={matches}
           onClose={() => setProfileOpen(false)}
-          onSelectClub={(teamId, teamName) => onSelectClub(teamId, teamName)}
-          onSelectPlayer={onSelectPlayer}
+          onSelectClub={(teamId, teamName) =>
+            onSelectClub(teamId, teamName, findClubLogo(teamId, teamName), activeTab)
+          }
+          onSelectPlayer={(player) => onSelectPlayer(player, activeTab)}
+          onSelectMatch={(match) => onSelectMatch(match, activeTab)}
         />
       )}
     </SafeAreaView>

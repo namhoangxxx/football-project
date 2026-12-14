@@ -20,6 +20,8 @@ import { fetchAllUserNotes, MatchNoteRecord } from '../../services/matchCommentS
 import { fetchUserVoteHistory, UserVoteRecord, VotePick } from '../../services/matchVoteService';
 import { Match } from '../../types/football';
 import { SelectedPlayerPayload } from '../club/ClubSquadTab';
+import { ProfileNotesSection } from './ProfileNotesSection';
+import { ProfileVotesSection } from './ProfileVotesSection';
 
 interface ProfileModalProps {
   visible: boolean;
@@ -27,6 +29,7 @@ interface ProfileModalProps {
   onClose: () => void;
   onSelectClub: (teamId: number, teamName: string) => void;
   onSelectPlayer?: (player: SelectedPlayerPayload) => void;
+  onSelectMatch?: (match: Match) => void;
 }
 
 function parseFollowedPlayer(pl: FavoriteRecord): { name: string; teamName: string } {
@@ -38,20 +41,12 @@ function parseFollowedPlayer(pl: FavoriteRecord): { name: string; teamName: stri
     if (lastOpen > 0 && rawName.endsWith(')')) {
       const parsedName = rawName.slice(0, lastOpen).trim();
       const parsedTeam = rawName.slice(lastOpen + 1, -1).trim();
-      if (parsedName) {
-        return { name: parsedName, teamName: parsedTeam };
-      }
+      if (parsedName) return { name: parsedName, teamName: parsedTeam };
     }
-    return {
-      name: rawName,
-      teamName: idTeamPart.trim(),
-    };
+    return { name: rawName, teamName: idTeamPart.trim() };
   }
 
-  return {
-    name: idNamePart.trim() || 'Cầu thủ',
-    teamName: idTeamPart.trim(),
-  };
+  return { name: idNamePart.trim() || 'Cầu thủ', teamName: idTeamPart.trim() };
 }
 
 export const ProfileModal: React.FC<ProfileModalProps> = ({
@@ -60,6 +55,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   onClose,
   onSelectClub,
   onSelectPlayer,
+  onSelectMatch,
 }) => {
   const { user, signOut } = useAuth();
   const { favorites, toggleFavorite } = useFavorites();
@@ -98,18 +94,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     };
   }, [visible, user?.id]);
 
-  const followedClubs = useMemo(
-    () => favorites.filter((f) => f.item_type === 'CLUB'),
-    [favorites]
-  );
-  const followedPlayers = useMemo(
-    () => favorites.filter((f) => f.item_type === 'PLAYER'),
-    [favorites]
-  );
-  const savedMatchCount = useMemo(
-    () => favorites.filter((f) => f.item_type === 'MATCH').length,
-    [favorites]
-  );
+  const followedClubs = useMemo(() => favorites.filter((f) => f.item_type === 'CLUB'), [favorites]);
+  const followedPlayers = useMemo(() => favorites.filter((f) => f.item_type === 'PLAYER'), [favorites]);
+  const savedMatchCount = useMemo(() => favorites.filter((f) => f.item_type === 'MATCH').length, [favorites]);
 
   const voteStats = useMemo(() => {
     const matchMap = new Map<string, Match>();
@@ -120,9 +107,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     let correct = 0;
     for (const v of votes) {
       const m = matchMap.get(String(v.event_id));
-      if (!m || !isFinishedStatus(m.status) || m.home_score == null || m.away_score == null) {
-        continue;
-      }
+      if (!m || !isFinishedStatus(m.status) || m.home_score == null || m.away_score == null) continue;
       const h = Number(m.home_score);
       const a = Number(m.away_score);
       const actual: VotePick = h > a ? 'HOME' : h < a ? 'AWAY' : 'DRAW';
@@ -167,9 +152,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           <View style={styles.header}>
             <View style={{ flex: 1, marginRight: 10 }}>
               <Text style={styles.headerTitle}>{displayName}</Text>
-              <Text style={styles.headerSub} numberOfLines={1}>
-                {user?.email}
-              </Text>
+              <Text style={styles.headerSub} numberOfLines={1}>{user?.email}</Text>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
               <Text style={styles.closeBtnText}>Đóng</Text>
@@ -199,12 +182,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       style={[styles.leaguePill, active && styles.leaguePillActive]}
                       onPress={() => setLeagueInput(lg.key)}
                     >
-                      <Text
-                        style={[
-                          styles.leaguePillText,
-                          active && styles.leaguePillTextActive,
-                        ]}
-                      >
+                      <Text style={[styles.leaguePillText, active && styles.leaguePillTextActive]}>
                         {lg.label}
                       </Text>
                     </TouchableOpacity>
@@ -223,43 +201,29 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               </TouchableOpacity>
             </View>
 
-            <Text style={styles.sectionTitle}>Thành tích Bình chọn Dự đoán</Text>
             {loadingData ? (
               <ActivityIndicator size="small" color="#00E676" style={{ marginVertical: 10 }} />
             ) : (
-              <View style={styles.statsRow}>
-                <View style={styles.statBox}>
-                  <Text style={styles.statVal}>{voteStats.total}</Text>
-                  <Text style={styles.statLbl}>Đã bình chọn</Text>
-                </View>
-                <View style={styles.statBox}>
-                  <Text style={styles.statVal}>
-                    {voteStats.correct}/{voteStats.settled}
-                  </Text>
-                  <Text style={styles.statLbl}>Đoán trúng</Text>
-                </View>
-                <View style={styles.statBox}>
-                  <Text style={[styles.statVal, { color: '#00E676' }]}>
-                    {voteStats.accuracy !== null ? `${voteStats.accuracy}%` : '—'}
-                  </Text>
-                  <Text style={styles.statLbl}>Tỷ lệ chuẩn</Text>
-                </View>
-              </View>
+              <ProfileVotesSection
+                votes={votes}
+                matches={matches}
+                voteStats={voteStats}
+                onCloseModal={onClose}
+                onSelectMatch={onSelectMatch}
+              />
             )}
 
-            <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionTitle}>
-                CLB đang theo dõi ({followedClubs.length})
-              </Text>
-              <Text style={styles.savedMatchTag}>
-                {savedMatchCount} trận • {notes.length} ghi chú
-              </Text>
-            </View>
+            <ProfileNotesSection
+              notes={notes}
+              matches={matches}
+              savedMatchCount={savedMatchCount}
+              onCloseModal={onClose}
+              onSelectMatch={onSelectMatch}
+            />
 
+            <Text style={styles.sectionTitle}>CLB đang theo dõi ({followedClubs.length})</Text>
             {followedClubs.length === 0 ? (
-              <Text style={styles.emptyText}>
-                Chưa theo dõi CLB nào. Vào hồ sơ CLB và bấm "☆ Theo dõi".
-              </Text>
+              <Text style={styles.emptyText}>Chưa theo dõi CLB nào. Vào hồ sơ CLB và bấm "☆ Theo dõi".</Text>
             ) : (
               followedClubs.map((club) => (
                 <View key={club.id} style={styles.itemRow}>
@@ -280,9 +244,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={styles.removeBtn}
-                    onPress={() =>
-                      toggleFavorite('CLUB', club.item_id, club.item_name || undefined)
-                    }
+                    onPress={() => toggleFavorite('CLUB', club.item_id, club.item_name || undefined)}
                   >
                     <Text style={styles.removeText}>Bỏ</Text>
                   </TouchableOpacity>
@@ -292,9 +254,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
             {followedPlayers.length > 0 && (
               <>
-                <Text style={styles.sectionTitle}>
-                  Cầu thủ đang theo dõi ({followedPlayers.length})
-                </Text>
+                <Text style={styles.sectionTitle}>Cầu thủ đang theo dõi ({followedPlayers.length})</Text>
                 {followedPlayers.map((pl) => {
                   const parsed = parseFollowedPlayer(pl);
                   return (
@@ -320,9 +280,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       </TouchableOpacity>
                       <TouchableOpacity
                         style={styles.removeBtn}
-                        onPress={() =>
-                          toggleFavorite('PLAYER', pl.item_id, pl.item_name || undefined)
-                        }
+                        onPress={() => toggleFavorite('PLAYER', pl.item_id, pl.item_name || undefined)}
                       >
                         <Text style={styles.removeText}>Bỏ</Text>
                       </TouchableOpacity>
@@ -363,22 +321,10 @@ const styles = StyleSheet.create({
   },
   headerTitle: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
   headerSub: { color: '#00E676', fontSize: 12, fontWeight: '600', marginTop: 2 },
-  closeBtn: {
-    backgroundColor: '#242926',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
+  closeBtn: { backgroundColor: '#242926', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
   closeBtnText: { color: '#CBD5E1', fontSize: 12, fontWeight: '700' },
   body: { padding: 16, gap: 11, paddingBottom: 32 },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 4,
-  },
-  sectionTitle: { color: '#E2E8F0', fontSize: 13.5, fontWeight: '700' },
-  savedMatchTag: { color: '#FACC15', fontSize: 11.5, fontWeight: '700' },
+  sectionTitle: { color: '#E2E8F0', fontSize: 13.5, fontWeight: '700', marginTop: 4 },
   settingsBox: {
     backgroundColor: '#1E2320',
     borderRadius: 12,
@@ -410,26 +356,8 @@ const styles = StyleSheet.create({
   leaguePillActive: { backgroundColor: '#00E676', borderColor: '#00E676' },
   leaguePillText: { color: '#94A3B8', fontSize: 11, fontWeight: '600' },
   leaguePillTextActive: { color: '#0A140E', fontWeight: '800' },
-  saveSettingsBtn: {
-    backgroundColor: '#00E676',
-    paddingVertical: 8,
-    borderRadius: 8,
-    alignItems: 'center',
-    marginTop: 2,
-  },
+  saveSettingsBtn: { backgroundColor: '#00E676', paddingVertical: 8, borderRadius: 8, alignItems: 'center', marginTop: 2 },
   saveSettingsText: { color: '#0A140E', fontSize: 12.5, fontWeight: '800' },
-  statsRow: { flexDirection: 'row', gap: 10 },
-  statBox: {
-    flex: 1,
-    backgroundColor: '#1E2320',
-    borderRadius: 10,
-    paddingVertical: 11,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#2A312D',
-  },
-  statVal: { color: '#FFFFFF', fontSize: 17, fontWeight: '800' },
-  statLbl: { color: '#94A3B8', fontSize: 11, marginTop: 2, fontWeight: '600' },
   emptyText: { color: '#77837C', fontSize: 12.5, lineHeight: 18 },
   itemRow: {
     flexDirection: 'row',

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,8 +11,10 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SelectedPlayerPayload } from '../components/club/ClubSquadTab';
 import { AppIcon, IconName } from '../components/common/AppIcon';
+import { MatchCommentsSection } from '../components/match/MatchCommentsSection';
 import { MatchEventsTab } from '../components/match/MatchEventsTab';
 import { MatchLineupsTab } from '../components/match/MatchLineupsTab';
+import { MatchNoteModal } from '../components/match/MatchNoteModal';
 import { MatchPredictionCard } from '../components/match/MatchPredictionCard';
 import { MatchScoreboard } from '../components/match/MatchScoreboard';
 import { MatchStatsTab } from '../components/match/MatchStatsTab';
@@ -26,7 +29,9 @@ import {
   isFinishedStatus,
   isLiveStatus,
 } from '../constants/matchStatus';
+import { useAuth } from '../context/AuthContext';
 import { useFavorites } from '../context/FavoritesContext';
+import { fetchMatchNote } from '../services/matchCommentService';
 import {
   getMatchEventsFromSupabase,
   getMatchLineupsFromSupabase,
@@ -71,6 +76,7 @@ export const MatchDetailScreen: React.FC<MatchDetailProps> = ({
   onSelectPlayer,
   onRequireAuth,
 }) => {
+  const { user } = useAuth();
   const { isFavorite, toggleFavorite } = useFavorites();
   const [activeTab, setActiveTab] = useState<DetailTab>('STATS');
   const [preMatchTab, setPreMatchTab] = useState<PreMatchTab>('PREDICTION');
@@ -89,11 +95,28 @@ export const MatchDetailScreen: React.FC<MatchDetailProps> = ({
   const [teamIdentities, setTeamIdentities] = useState<MatchTeamIdentities | undefined>();
   const [loading, setLoading] = useState(false);
 
+  const [noteText, setNoteText] = useState('');
+  const [noteModalOpen, setNoteModalOpen] = useState(false);
+
   const isFinishedOrLive = isLiveStatus(match.status) || isFinishedStatus(match.status);
   const isCancelledOrPostponed = isCancelledOrPostponedStatus(match.status);
 
   const matchId = String(match.event_id ?? match.id ?? '');
   const isMatchFavorited = matchId ? isFavorite('MATCH', matchId) : false;
+
+  useEffect(() => {
+    let active = true;
+    setNoteText('');
+    if (!user?.id || !matchId) return;
+    fetchMatchNote(user.id, matchId)
+      .then((rec) => {
+        if (active && rec?.note) setNoteText(rec.note);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user?.id, matchId]);
 
   const handleToggleMatchFavorite = () => {
     if (!matchId) return;
@@ -103,6 +126,21 @@ export const MatchDetailScreen: React.FC<MatchDetailProps> = ({
       `${match.home_team} vs ${match.away_team}`,
       onRequireAuth
     );
+  };
+
+  const handleOpenNote = () => {
+    if (!user?.id) {
+      Alert.alert(
+        'Tính năng dành cho thành viên',
+        'Đăng nhập để lưu ghi chú phân tích chiến thuật riêng tư cho từng trận đấu.',
+        [
+          { text: 'Để sau', style: 'cancel' },
+          ...(onRequireAuth ? [{ text: 'Đăng nhập ngay', onPress: onRequireAuth }] : []),
+        ]
+      );
+      return;
+    }
+    setNoteModalOpen(true);
   };
 
   const matchDate = match.match_time
@@ -176,17 +214,28 @@ export const MatchDetailScreen: React.FC<MatchDetailProps> = ({
           {match.league || 'Chi tiết trận đấu'}
         </Text>
 
-        <View style={styles.favBtnWrap}>
+        <View style={styles.headerActions}>
           {matchId ? (
-            <TouchableOpacity
-              style={[styles.favBtn, isMatchFavorited && styles.favBtnActive]}
-              onPress={handleToggleMatchFavorite}
-              activeOpacity={0.75}
-            >
-              <Text style={[styles.favBtnText, isMatchFavorited && styles.favBtnTextActive]}>
-                {isMatchFavorited ? '★ Đã lưu' : '☆ Lưu'}
-              </Text>
-            </TouchableOpacity>
+            <>
+              <TouchableOpacity
+                style={[styles.actionPill, Boolean(noteText) && styles.noteActive]}
+                onPress={handleOpenNote}
+                activeOpacity={0.75}
+              >
+                <Text style={[styles.actionText, Boolean(noteText) && styles.noteTextActive]}>
+                  {noteText ? '📝 Note' : '📝'}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.actionPill, isMatchFavorited && styles.favBtnActive]}
+                onPress={handleToggleMatchFavorite}
+                activeOpacity={0.75}
+              >
+                <Text style={[styles.actionText, isMatchFavorited && styles.favBtnTextActive]}>
+                  {isMatchFavorited ? '★' : '☆'}
+                </Text>
+              </TouchableOpacity>
+            </>
           ) : null}
         </View>
       </View>
@@ -236,6 +285,7 @@ export const MatchDetailScreen: React.FC<MatchDetailProps> = ({
                       <PostMatchAuditCard match={match} allMatches={allMatches} />
                     )}
                     <MatchVoteCard match={match} onRequireAuth={onRequireAuth} />
+                    <MatchCommentsSection match={match} onRequireAuth={onRequireAuth} />
                   </>
                 )}
                 {activeTab === 'TACTICS' && (
@@ -292,6 +342,7 @@ export const MatchDetailScreen: React.FC<MatchDetailProps> = ({
                   onExpectedGoalsReady={handleExpectedGoalsReady}
                 />
                 <MatchVoteCard match={match} onRequireAuth={onRequireAuth} />
+                <MatchCommentsSection match={match} onRequireAuth={onRequireAuth} />
               </>
             )}
             {preMatchTab === 'FORM_H2H' && (
@@ -318,6 +369,14 @@ export const MatchDetailScreen: React.FC<MatchDetailProps> = ({
           </>
         )}
       </ScrollView>
+
+      <MatchNoteModal
+        visible={noteModalOpen}
+        match={match}
+        initialNote={noteText}
+        onClose={() => setNoteModalOpen(false)}
+        onSaved={setNoteText}
+      />
     </SafeAreaView>
   );
 };
@@ -337,27 +396,26 @@ const styles = StyleSheet.create({
   backBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, width: 78 },
   backText: { color: '#00E676', fontSize: 14, fontWeight: '600' },
   headerTitle: { color: '#FFF', fontSize: 15, fontWeight: '700', flex: 1, textAlign: 'center' },
-  favBtnWrap: { width: 78, alignItems: 'flex-end' },
-  favBtn: {
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    width: 88,
+    justifyContent: 'flex-end',
+  },
+  actionPill: {
     backgroundColor: '#222624',
-    paddingHorizontal: 9,
+    paddingHorizontal: 8,
     paddingVertical: 5,
-    borderRadius: 14,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: '#333A36',
   },
-  favBtnActive: {
-    backgroundColor: '#FACC1522',
-    borderColor: '#FACC15',
-  },
-  favBtnText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#CBD5E1',
-  },
-  favBtnTextActive: {
-    color: '#FACC15',
-  },
+  noteActive: { backgroundColor: '#00E67622', borderColor: '#00E676' },
+  favBtnActive: { backgroundColor: '#FACC1522', borderColor: '#FACC15' },
+  actionText: { fontSize: 11, fontWeight: '700', color: '#CBD5E1' },
+  noteTextActive: { color: '#00E676' },
+  favBtnTextActive: { color: '#FACC15' },
   content: { padding: 12 },
   tabBar: {
     flexDirection: 'row',

@@ -25,6 +25,7 @@ export const MatchFilterBar: React.FC<MatchFilterBarProps> = ({
   onSelectLeague,
   favoriteCount = 0,
 }) => {
+  void favoriteCount;
   const isFavActive = selectedLeague === 'FAVORITES';
   const otherLeagues = LEAGUE_FILTERS.filter((lg) => lg.key !== 'ALL');
 
@@ -77,7 +78,7 @@ export const MatchFilterBar: React.FC<MatchFilterBarProps> = ({
                 isFavActive && styles.activeFavChipText,
               ]}
             >
-              ★ Yêu thích{favoriteCount > 0 ? ` (${favoriteCount})` : ''}
+              ★ Yêu thích
             </Text>
           </TouchableOpacity>
 

@@ -7,14 +7,30 @@ interface MatchEventsTabProps {
   events: MatchEventItem[];
 }
 
+function isSubEvent(type?: string, detail?: string): boolean {
+  const t = String(type || '').toLowerCase();
+  const d = String(detail || '').toLowerCase();
+  return t === 'subst' || t === 'substitution' || d.includes('subst');
+}
+
+function isGoalEvent(type?: string, detail?: string): boolean {
+  const t = String(type || '').toLowerCase();
+  const d = String(detail || '').toLowerCase();
+  return t === 'goal' || d.includes('goal') || d.includes('penalty');
+}
+
 export const MatchEventsTab: React.FC<MatchEventsTabProps> = ({ events }) => {
   const renderEventBadge = (type: string, detail: string) => {
-    if (type === 'Goal') return <AppIcon name="target" size={14} color="#00E676" />;
-    if (type === 'Card') {
-      const isRed = detail.includes('Red');
+    if (isGoalEvent(type, detail)) {
+      return <AppIcon name="target" size={14} color="#00E676" />;
+    }
+    if (String(type || '').toLowerCase() === 'card') {
+      const isRed = String(detail || '').toLowerCase().includes('red');
       return <View style={[styles.cardBadge, { backgroundColor: isRed ? '#FF5252' : '#FFD600' }]} />;
     }
-    if (type === 'subst') return <Text style={styles.substTag}>SUB</Text>;
+    if (isSubEvent(type, detail)) {
+      return <Text style={styles.substTag}>SUB</Text>;
+    }
     return <Text style={styles.varTag}>VAR</Text>;
   };
 
@@ -30,16 +46,41 @@ export const MatchEventsTab: React.FC<MatchEventsTabProps> = ({ events }) => {
           const minuteStr = ev.time.extra
             ? `${ev.time.elapsed}+${ev.time.extra}'`
             : `${ev.time.elapsed}'`;
+
+          const subEvent = isSubEvent(ev.type, ev.detail);
+          const goalEvent = isGoalEvent(ev.type, ev.detail);
+
+          const playerInName = ev.player?.name?.trim() || 'Cầu thủ vào sân';
+          const playerOutName = ev.assist?.name?.trim() || '';
+          const assistName =
+            goalEvent &&
+            ev.assist?.name?.trim() &&
+            ev.assist.name.trim().toLowerCase() !== (ev.player?.name || '').trim().toLowerCase()
+              ? ev.assist.name.trim()
+              : '';
+
           return (
             <View key={index} style={styles.eventRow}>
               <Text style={styles.minute}>{minuteStr}</Text>
               <View style={styles.badgeBox}>{renderEventBadge(ev.type, ev.detail)}</View>
               <View style={styles.info}>
-                <Text style={styles.player}>{ev.player?.name}</Text>
-                <Text style={styles.sub}>
-                  {ev.team?.name} • {ev.detail}
-                  {ev.assist?.name ? ` (Kiến tạo: ${ev.assist.name})` : ''}
-                </Text>
+                {subEvent ? (
+                  <>
+                    <Text style={styles.player}>▲ Vào: {playerInName}</Text>
+                    <Text style={styles.sub}>
+                      {ev.team?.name ? `${ev.team.name} • ` : ''}
+                      {playerOutName ? `▼ Ra: ${playerOutName}` : ev.detail}
+                    </Text>
+                  </>
+                ) : (
+                  <>
+                    <Text style={styles.player}>{ev.player?.name}</Text>
+                    <Text style={styles.sub}>
+                      {ev.team?.name} • {ev.detail}
+                      {assistName ? ` (Kiến tạo: ${assistName})` : ''}
+                    </Text>
+                  </>
+                )}
               </View>
             </View>
           );

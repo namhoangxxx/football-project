@@ -17,8 +17,28 @@ export const ClubHeaderBanner: React.FC<ClubHeaderBannerProps> = ({
   logoUrl,
   matches,
 }) => {
+  const resolvedLogoUrl = useMemo(() => {
+    if (logoUrl) return logoUrl;
+    for (const m of matches) {
+      if (matchesClubInMatchSide(m.home_team_id, m.home_team, teamId, teamName) && m.home_icon) {
+        return m.home_icon;
+      }
+      if (matchesClubInMatchSide(m.away_team_id, m.away_team, teamId, teamName) && m.away_icon) {
+        return m.away_icon;
+      }
+    }
+    return undefined;
+  }, [logoUrl, matches, teamId, teamName]);
+
   const recentForm = useMemo(() => {
-    const finished = matches.filter((m) => isFinishedStatus(m.status)).slice(0, 5);
+    const finished = matches
+      .filter((m) => isFinishedStatus(m.status))
+      .sort(
+        (a, b) =>
+          new Date(b.match_time || 0).getTime() - new Date(a.match_time || 0).getTime()
+      )
+      .slice(0, 5);
+
     return finished.reverse().map((m) => {
       const isHome = matchesClubInMatchSide(m.home_team_id, m.home_team, teamId, teamName);
       const gf = Number(isHome ? m.home_score : m.away_score) || 0;
@@ -31,8 +51,8 @@ export const ClubHeaderBanner: React.FC<ClubHeaderBannerProps> = ({
 
   return (
     <View style={styles.banner}>
-      {logoUrl ? (
-        <Image source={{ uri: logoUrl }} style={styles.logo} />
+      {resolvedLogoUrl ? (
+        <Image source={{ uri: resolvedLogoUrl }} style={styles.logo} />
       ) : (
         <View style={[styles.logo, styles.placeholder]}>
           <Text style={styles.initial}>{teamName.charAt(0)}</Text>
