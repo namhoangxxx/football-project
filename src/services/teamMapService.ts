@@ -1,4 +1,5 @@
 import { SUPABASE_HEADERS, SUPABASE_URL } from '../config/supabase';
+import { Match } from '../types/football';
 import { isSameClubName, normalizeSearchText } from '../utils/textNormalize';
 
 export interface ResolvedTeamIdentity {
@@ -126,6 +127,29 @@ export const resolveTeamFromMap = async (
 
   return { ids, rawNames: Array.from(rawNames), normalizedNames };
 };
+
+export const matchesClubInMatchSide = (
+  matchTeamId?: number | null,
+  matchTeamName?: string | null,
+  targetTeamId?: number | null,
+  targetTeamName?: string | null
+): boolean => {
+  if (targetTeamId && targetTeamId > 0 && matchTeamId && matchTeamId > 0) {
+    return Number(matchTeamId) === Number(targetTeamId);
+  }
+  if (targetTeamName && matchTeamName) {
+    return isSameClubName(matchTeamName, targetTeamName);
+  }
+  return false;
+};
+
+export const matchesClubInMatch = (
+  m: Match,
+  targetTeamId?: number | null,
+  targetTeamName?: string | null
+): boolean =>
+  matchesClubInMatchSide(m.home_team_id, m.home_team, targetTeamId, targetTeamName) ||
+  matchesClubInMatchSide(m.away_team_id, m.away_team, targetTeamId, targetTeamName);
 
 export const matchesResolvedTeam = (
   identity: ResolvedTeamIdentity,

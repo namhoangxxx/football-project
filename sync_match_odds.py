@@ -1,5 +1,6 @@
 import os
 import re
+import sys
 import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
@@ -26,8 +27,12 @@ ODDS_API_SPORTS = {
     "Bundesliga": "soccer_germany_bundesliga",
     "Ligue 1": "soccer_france_ligue_one",
     "UEFA Champions League": "soccer_uefa_champs_league",
+    "Champions League": "soccer_uefa_champs_league",
     "UEFA Europa League": "soccer_uefa_europa_league",
+    "Europa League": "soccer_uefa_europa_league",
     "UEFA Conference League": "soccer_uefa_europa_conference_league",
+    "UEFA Europa Conference League": "soccer_uefa_europa_conference_league",
+    "Conference League": "soccer_uefa_europa_conference_league",
 }
 
 ESPN_SLUGS = {
@@ -38,28 +43,75 @@ ESPN_SLUGS = {
     "Bundesliga": "ger.1",
     "Ligue 1": "fra.1",
     "UEFA Champions League": "uefa.champions",
+    "Champions League": "uefa.champions",
     "UEFA Europa League": "uefa.europa",
+    "Europa League": "uefa.europa",
     "UEFA Conference League": "uefa.europa.conf",
+    "UEFA Europa Conference League": "uefa.europa.conf",
+    "Conference League": "uefa.europa.conf",
 }
 
 PREFERRED_BOOKS = ("pinnacle", "betfair_ex_eu", "onexbet", "bet365", "williamhill")
-STOPWORDS_RE = re.compile(r"\b(fc|cf|sc|ac|as|afc|ssc|rc|rcd|ud|cd|sv|vfl|vfb|tsg|fsv|rb|bsc|1\.|de|la|real|club|hotspur)\b")
+STOPWORDS_RE = re.compile(r"\b(fc|cf|sc|ac|as|afc|ssc|rc|rcd|ud|cd|sv|vfl|vfb|tsg|fsv|rb|bsc|1\.|de|la|real|club|hotspur|1907)\b")
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 
-# Tiết kiệm quota 500 credits/tháng: chỉ gọi The Odds API trong cửa sổ 48h trước trận, giữ dự phòng 15 credits
-ODDS_API_WINDOW_HOURS = 48
+TEAM_ALIASES = {
+    "man city": "manchester city",
+    "man united": "manchester united",
+    "man utd": "manchester united",
+    "nottingham": "nottingham forest",
+    "nottm forest": "nottingham forest",
+    "brighton hove": "brighton and hove albion",
+    "brighton": "brighton and hove albion",
+    "wolves": "wolverhampton wanderers",
+    "wolverhampton": "wolverhampton wanderers",
+    "spurs": "tottenham hotspur",
+    "tottenham": "tottenham hotspur",
+    "barca": "barcelona",
+    "atleti": "atletico madrid",
+    "atletico": "atletico madrid",
+    "celta": "celta vigo",
+    "inter": "inter milan",
+    "internazionale": "inter milan",
+    "internazionale milano": "inter milan",
+    "milan": "ac milan",
+    "bayern": "bayern munich",
+    "bayern munchen": "bayern munich",
+    "dortmund": "borussia dortmund",
+    "m gladbach": "borussia monchengladbach",
+    "mgladbach": "borussia monchengladbach",
+    "monchengladbach": "borussia monchengladbach",
+    "leverkusen": "bayer leverkusen",
+    "frankfurt": "eintracht frankfurt",
+    "bremen": "werder bremen",
+    "hsv": "hamburger sv",
+    "koln": "fc koln",
+    "psg": "paris saint germain",
+    "paris sg": "paris saint germain",
+    "santander": "racing santander",
+}
+
+# Tiết kiệm quota 500 credits/tháng: chỉ kích hoạt gọi The Odds API cho giải có trận trong 72h tới
+ODDS_API_WINDOW_HOURS = 72
 MIN_CREDIT_RESERVE = 15
 
 
 def norm_team(name: str) -> str:
     s = "".join(ch for ch in unicodedata.normalize("NFD", (name or "").lower()) if unicodedata.category(ch) != "Mn")
+    s = s.replace("'", " ").replace("-", " ")
     s = STOPWORDS_RE.sub(" ", s)
-    return re.sub(r"[^a-z0-9]+", " ", s).strip()
+    s = re.sub(r"[^a-z0-9]+", " ", s).strip()
+    return TEAM_ALIASES.get(s, s)
 
 
 def teams_match(a: str, b: str) -> bool:
     na, nb = norm_team(a), norm_team(b)
-    return bool(na and nb and (na == nb or na in nb or nb in na))
+    if not na or not nb:
+        return False
+    if na == nb or na in nb or nb in na:
+        return True
+    ta, tb = set(na.split()), set(nb.split())
+    return len(ta & tb) >= 2
 
 
 def parse_iso_utc(raw: str | None) -> datetime | None:
@@ -86,7 +138,53 @@ def american_to_decimal(american: float | int | None) -> float | None:
     return round(1.0 + 100.0 / abs(val), 3)
 
 
-def parse_the_odds_event(ev: dict, home_name: str, away_name: str) -> dict | None:
+def load_team_map_entries() -> dict[int, dict]:
+    """Tải bảng team_map theo football_data_id để tận dụng espn_id và espn_name."""
+    try:
+        res = (
+            supabase.table("team_map")
+            .select("football_data_id,espn_id,team_name,espn_name")
+            .execute()
+        )
+        mapping: dict[int, dict] = {}
+        for r in res.data or []:
+            fd_id = r.get("football_data_id")
+            if fd_id is not None:
+                mapping[int(fd_id)] = r
+        return mapping
+    except Exception:
+        return {}
+
+
+def get_team_candidate_names(raw_name: str, fd_id: int | None, team_map: dict[int, dict]) -> list[str]:
+    names = [raw_name]
+    entry = team_map.get(int(fd_id)) if fd_id else None
+    if entry:
+        if entry.get("espn_name"):
+            names.append(str(entry["espn_name"]))
+        if entry.get("team_name"):
+            names.append(str(entry["team_name"]))
+    return [n for n in names if n]
+
+
+def match_any_name(candidates: list[str], target_name: str) -> bool:
+    return any(teams_match(c, target_name) for c in candidates)
+
+
+def is_kickoff_close(ev_time_raw: str | None, target_kickoff: datetime | None, max_hours: float = 16.0) -> bool:
+    if not target_kickoff or not ev_time_raw:
+        return True
+    ev_dt = parse_iso_utc(ev_time_raw)
+    if not ev_dt:
+        return True
+    return abs((ev_dt - target_kickoff).total_seconds()) <= max_hours * 3600
+
+
+def parse_the_odds_event(
+    ev: dict,
+    home_candidates: list[str],
+    away_candidates: list[str],
+) -> dict | None:
     bookmakers = ev.get("bookmakers") or []
     if not bookmakers:
         return None
@@ -99,10 +197,10 @@ def parse_the_odds_event(ev: dict, home_name: str, away_name: str) -> dict | Non
 
     row: dict = {"provider": book.get("title") or book.get("key") or "TheOddsAPI"}
     for o in markets.get("spreads", []):
-        if teams_match(o.get("name", ""), home_name):
+        if match_any_name(home_candidates, o.get("name", "")):
             row["handicap_line"] = o.get("point")
             row["home_handicap_odds"] = o.get("price")
-        elif teams_match(o.get("name", ""), away_name):
+        elif match_any_name(away_candidates, o.get("name", "")):
             row["away_handicap_odds"] = o.get("price")
 
     for o in markets.get("totals", []):
@@ -216,12 +314,12 @@ def is_odds_fresh(existing: dict | None, kickoff: datetime | None, now: datetime
     return age_hours < min_refresh_hours
 
 
-def sync_match_odds():
+def sync_match_odds(sync_all: bool = False):
     now = datetime.now(timezone.utc)
     until = (now + timedelta(days=7)).isoformat()
     res = (
         supabase.table("matches")
-        .select("event_id,home_team,away_team,league,match_time,status")
+        .select("event_id,home_team,away_team,home_team_id,away_team_id,league,match_time,status")
         .in_("status", ["SCHEDULED", "TIMED", "NOT_STARTED"])
         .gte("match_time", (now - timedelta(hours=4)).isoformat())
         .lte("match_time", until)
@@ -232,6 +330,7 @@ def sync_match_odds():
         print("Không có trận sắp đá trong 7 ngày tới để sync odds.")
         return
 
+    team_map = load_team_map_entries()
     existing_map = load_existing_odds_map([str(m["event_id"]) for m in upcoming])
     odds_api_cache: dict[str, list[dict]] = {}
     espn_cache: dict[tuple[str, str], list[dict]] = {}
@@ -242,6 +341,12 @@ def sync_match_odds():
         ev_id = str(m["event_id"])
         league = m.get("league") or ""
         home, away = m.get("home_team") or "", m.get("away_team") or ""
+        home_fd_id = m.get("home_team_id")
+        away_fd_id = m.get("away_team_id")
+        home_candidates = get_team_candidate_names(home, home_fd_id, team_map)
+        away_candidates = get_team_candidate_names(away, away_fd_id, team_map)
+        home_espn_id = (team_map.get(int(home_fd_id)) or {}).get("espn_id") if home_fd_id else None
+        away_espn_id = (team_map.get(int(away_fd_id)) or {}).get("espn_id") if away_fd_id else None
         kickoff = parse_iso_utc(m.get("match_time"))
         existing = existing_map.get(ev_id)
 
@@ -249,19 +354,26 @@ def sync_match_odds():
             continue
 
         parsed = None
-        within_48h = kickoff is not None and (kickoff - now).total_seconds() <= ODDS_API_WINDOW_HOURS * 3600
+        within_window = sync_all or (
+            kickoff is not None and (kickoff - now).total_seconds() <= ODDS_API_WINDOW_HOURS * 3600
+        )
         sport_key = ODDS_API_SPORTS.get(league)
 
-        if not odds_api_blocked and within_48h and sport_key:
-            if sport_key not in odds_api_cache:
+        if not odds_api_blocked and sport_key:
+            # Chỉ tốn credit gọi API nếu giải đã có trong cache HOẶC có trận nằm trong cửa sổ đồng bộ
+            if sport_key not in odds_api_cache and within_window:
                 events, _, blocked = fetch_the_odds_by_league(sport_key)
                 odds_api_cache[sport_key] = events
                 if blocked:
                     odds_api_blocked = True
                 time.sleep(0.3)
             for ev in odds_api_cache.get(sport_key, []):
-                if teams_match(ev.get("home_team", ""), home) and teams_match(ev.get("away_team", ""), away):
-                    parsed = parse_the_odds_event(ev, home, away)
+                if (
+                    is_kickoff_close(ev.get("commence_time"), kickoff)
+                    and match_any_name(home_candidates, ev.get("home_team", ""))
+                    and match_any_name(away_candidates, ev.get("away_team", ""))
+                ):
+                    parsed = parse_the_odds_event(ev, home_candidates, away_candidates)
                     break
 
         slug = ESPN_SLUGS.get(league)
@@ -273,8 +385,23 @@ def sync_match_odds():
                 time.sleep(0.25)
             for ev in espn_cache[cache_key]:
                 comp = (ev.get("competitions") or [{}])[0]
-                names = [c.get("team", {}).get("displayName", "") for c in (comp.get("competitors") or [])]
-                if any(teams_match(n, home) for n in names) and any(teams_match(n, away) for n in names):
+                competitors = comp.get("competitors") or []
+                comp_ids = {
+                    int(c.get("team", {}).get("id"))
+                    for c in competitors
+                    if str(c.get("team", {}).get("id", "")).isdigit()
+                }
+                id_matched = bool(
+                    home_espn_id
+                    and away_espn_id
+                    and int(home_espn_id) in comp_ids
+                    and int(away_espn_id) in comp_ids
+                )
+                names = [c.get("team", {}).get("displayName", "") for c in competitors]
+                name_matched = any(match_any_name(home_candidates, n) for n in names) and any(
+                    match_any_name(away_candidates, n) for n in names
+                )
+                if id_matched or name_matched:
                     parsed = extract_espn_odds(ev)
                     break
 
@@ -296,4 +423,4 @@ def sync_match_odds():
 
 
 if __name__ == "__main__":
-    sync_match_odds()
+    sync_match_odds(sync_all="--all" in sys.argv)
