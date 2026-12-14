@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   BackHandler,
   FlatList,
   ListRenderItem,
@@ -24,8 +25,11 @@ import {
   isLiveStatus,
   isUpcomingStatus,
 } from './src/constants/matchStatus';
+import { AuthProvider, useAuth } from './src/context/AuthContext';
+import { AuthScreen } from './src/screens/AuthScreen';
 import { ClubDetailScreen } from './src/screens/ClubDetailScreen';
 import { MatchDetailScreen } from './src/screens/MatchDetailScreen';
+import { OtpVerifyScreen } from './src/screens/OtpVerifyScreen';
 import { PlayerDetailScreen } from './src/screens/PlayerDetailScreen';
 import { StandingsScreen } from './src/screens/StandingsScreen';
 import { fetchMatchesWithStatus } from './src/services/footballApi';
@@ -37,7 +41,16 @@ type RouteEntry =
   | { type: 'CLUB'; teamId: number; teamName: string; logoUrl?: string }
   | { type: 'PLAYER'; player: SelectedPlayerPayload };
 
-export default function App() {
+type PendingOtpState = {
+  email: string;
+  mode: 'signup' | 'recovery';
+} | null;
+
+function AppContent() {
+  const { session, user, loading: authLoading, signOut } = useAuth();
+  const [pendingOtp, setPendingOtp] = useState<PendingOtpState>(null);
+  const [isGuest, setIsGuest] = useState(false);
+
   const [matches, setMatches] = useState<Match[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -47,6 +60,14 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [playerSearchOpen, setPlayerSearchOpen] = useState(false);
   const [routeStack, setRouteStack] = useState<RouteEntry[]>([]);
+
+  useEffect(() => {
+    if (session) {
+      setPendingOtp(null);
+      setIsGuest(false);
+      setRouteStack([]);
+    }
+  }, [session]);
 
   const pushRoute = useCallback((entry: RouteEntry) => {
     setRouteStack((prev) => [...prev, entry]);
@@ -58,6 +79,10 @@ export default function App() {
 
   useEffect(() => {
     const onHardwareBackPress = () => {
+      if (!session && pendingOtp) {
+        setPendingOtp(null);
+        return true;
+      }
       if (playerSearchOpen) {
         setPlayerSearchOpen(false);
         return true;
@@ -71,7 +96,7 @@ export default function App() {
 
     const sub = BackHandler.addEventListener('hardwareBackPress', onHardwareBackPress);
     return () => sub.remove();
-  }, [playerSearchOpen, routeStack.length, popRoute]);
+  }, [session, pendingOtp, playerSearchOpen, routeStack.length, popRoute]);
 
   const loadMatches = useCallback(async (isPullRefresh = false) => {
     try {
@@ -95,8 +120,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    loadMatches(false);
-  }, [loadMatches]);
+    if (session || isGuest) {
+      loadMatches(false);
+    }
+  }, [session, isGuest, loadMatches]);
 
   const liveCount = useMemo(
     () => matches.filter((m) => isLiveStatus(m.status)).length,
@@ -152,159 +179,276 @@ export default function App() {
     loadMatches(true);
   }, [loadMatches]);
 
-  const activeRoute = routeStack[routeStack.length - 1];
+  const handleConfirmSignOut = () => {
+    Alert.alert('Đăng xuất', `Bạn muốn đăng xuất khỏi tài khoản ${user?.email}?`, [
+      { text: 'Hủy', style: 'cancel' },
+      {
+        text: 'Đăng xuất',
+        style: 'destructive',
+        onPress: () => signOut(),
+      },
+    ]);
+  };
 
-  const renderScreen = () => {
-    if (activeRoute?.type === 'PLAYER') {
-      const p = activeRoute.player;
-      return (
-        <PlayerDetailScreen
-          playerName={p.name}
-          teamName={p.teamName}
-          number={p.number}
-          pos={p.pos}
-          allMatches={matches}
-          onBack={popRoute}
-        />
-      );
-    }
-
-    if (activeRoute?.type === 'MATCH') {
-      return (
-        <MatchDetailScreen
-          match={activeRoute.match}
-          allMatches={matches}
-          onBack={popRoute}
-          onSelectClub={(teamId, teamName, logoUrl) =>
-            pushRoute({ type: 'CLUB', teamId, teamName, logoUrl })
-          }
-          onSelectPlayer={(player) => pushRoute({ type: 'PLAYER', player })}
-        />
-      );
-    }
-
-    if (activeRoute?.type === 'CLUB') {
-      return (
-        <ClubDetailScreen
-          teamId={activeRoute.teamId}
-          teamName={activeRoute.teamName}
-          logoUrl={activeRoute.logoUrl}
-          onBack={popRoute}
-          onSelectMatch={(match) => pushRoute({ type: 'MATCH', match })}
-          onSelectPlayer={(player) => pushRoute({ type: 'PLAYER', player })}
-        />
-      );
-    }
-
+  if (authLoading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.authLoadingContainer}>
         <StatusBar barStyle="light-content" />
+        <ActivityIndicator size="large" color="#00E676" />
+      </SafeAreaView>
+    );
+  }
 
-        <HomeHeaderTabs
-          activeTab={activeTab}
-          liveCount={liveCount}
-          onSelectTab={setActiveTab}
-        />
-
-        <TouchableOpacity
-          style={styles.playerSearchTrigger}
-          activeOpacity={0.75}
-          onPress={() => setPlayerSearchOpen(true)}
-        >
-          <AppIcon name="jersey" size={15} color="#00E676" />
-          <Text style={styles.playerSearchText}>Tra cứu & So sánh Cầu thủ toàn giải...</Text>
-          <AppIcon name="search" size={14} color="#64748B" />
-        </TouchableOpacity>
-
-        {activeTab === 'STANDINGS' ? (
-          <StandingsScreen
-            onSelectTeam={(teamId, teamName, logoUrl) =>
-              pushRoute({ type: 'CLUB', teamId, teamName, logoUrl })
-            }
+  if (!session && !isGuest) {
+    return (
+      <SafeAreaView style={styles.authContainer}>
+        <StatusBar barStyle="light-content" />
+        {pendingOtp ? (
+          <OtpVerifyScreen
+            email={pendingOtp.email}
+            mode={pendingOtp.mode}
+            onBack={() => setPendingOtp(null)}
           />
         ) : (
-          <>
-            <MatchFilterBar
-              searchQuery={searchQuery}
-              onChangeSearch={setSearchQuery}
-              selectedLeague={selectedLeague}
-              onSelectLeague={setSelectedLeague}
-            />
-
-            {loadError && matches.length > 0 && (
-              <View style={styles.inlineErrorBanner}>
-                <Text style={styles.inlineErrorText}>{loadError}</Text>
-                <TouchableOpacity onPress={() => loadMatches(false)}>
-                  <Text style={styles.inlineRetryText}>Thử lại</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-
-            {loading ? (
-              <ActivityIndicator size="large" color="#00E676" style={styles.loader} />
-            ) : loadError && matches.length === 0 ? (
-              <View style={styles.errorBox}>
-                <Text style={styles.errorText}>{loadError}</Text>
-                <TouchableOpacity
-                  style={styles.retryBtn}
-                  activeOpacity={0.75}
-                  onPress={() => loadMatches(false)}
-                >
-                  <Text style={styles.retryBtnText}>Thử lại</Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <FlatList
-                data={filteredMatches}
-                keyExtractor={keyExtractor}
-                renderItem={renderMatchItem}
-                contentContainerStyle={styles.listContainer}
-                onRefresh={handleRefresh}
-                refreshing={refreshing}
-                keyboardShouldPersistTaps="handled"
-                initialNumToRender={10}
-                maxToRenderPerBatch={10}
-                windowSize={7}
-                removeClippedSubviews
-                ListEmptyComponent={
-                  <Text style={styles.emptyText}>
-                    Không tìm thấy trận đấu phù hợp với bộ lọc hiện tại.
-                  </Text>
-                }
-              />
-            )}
-          </>
-        )}
-
-        {playerSearchOpen && (
-          <PlayerSearchModal
-            visible={playerSearchOpen}
-            allMatches={matches}
-            onClose={() => setPlayerSearchOpen(false)}
-            onSelectPlayer={(p) => {
-              setPlayerSearchOpen(false);
-              pushRoute({
-                type: 'PLAYER',
-                player: {
-                  id: Number(String(p.id).replace(/\D/g, '')) || 0,
-                  name: p.name,
-                  teamName: p.teamName,
-                  number: p.number,
-                  pos: p.pos,
-                },
-              });
-            }}
+          <AuthScreen
+            onOtpSent={(email, mode) => setPendingOtp({ email, mode })}
+            onContinueAsGuest={() => setIsGuest(true)}
           />
         )}
       </SafeAreaView>
     );
-  };
+  }
 
-  return <SafeAreaProvider>{renderScreen()}</SafeAreaProvider>;
+  const activeRoute = routeStack[routeStack.length - 1];
+
+  if (activeRoute?.type === 'PLAYER') {
+    const p = activeRoute.player;
+    return (
+      <PlayerDetailScreen
+        playerName={p.name}
+        teamName={p.teamName}
+        number={p.number}
+        pos={p.pos}
+        allMatches={matches}
+        onBack={popRoute}
+      />
+    );
+  }
+
+  if (activeRoute?.type === 'MATCH') {
+    return (
+      <MatchDetailScreen
+        match={activeRoute.match}
+        allMatches={matches}
+        onBack={popRoute}
+        onSelectClub={(teamId, teamName, logoUrl) =>
+          pushRoute({ type: 'CLUB', teamId, teamName, logoUrl })
+        }
+        onSelectPlayer={(player) => pushRoute({ type: 'PLAYER', player })}
+      />
+    );
+  }
+
+  if (activeRoute?.type === 'CLUB') {
+    return (
+      <ClubDetailScreen
+        teamId={activeRoute.teamId}
+        teamName={activeRoute.teamName}
+        logoUrl={activeRoute.logoUrl}
+        onBack={popRoute}
+        onSelectMatch={(match) => pushRoute({ type: 'MATCH', match })}
+        onSelectPlayer={(player) => pushRoute({ type: 'PLAYER', player })}
+      />
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <StatusBar barStyle="light-content" />
+
+      <View style={styles.userBar}>
+        <Text style={styles.userEmailText} numberOfLines={1}>
+          {session ? user?.email : 'Chế độ Khách (Guest)'}
+        </Text>
+        {session ? (
+          <TouchableOpacity
+            style={styles.logoutBtn}
+            activeOpacity={0.75}
+            onPress={handleConfirmSignOut}
+          >
+            <Text style={styles.logoutBtnText}>Đăng xuất</Text>
+          </TouchableOpacity>
+        ) : (
+          <TouchableOpacity
+            style={styles.loginPromptBtn}
+            activeOpacity={0.75}
+            onPress={() => setIsGuest(false)}
+          >
+            <Text style={styles.loginPromptBtnText}>Đăng nhập</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+
+      <HomeHeaderTabs
+        activeTab={activeTab}
+        liveCount={liveCount}
+        onSelectTab={setActiveTab}
+      />
+
+      <TouchableOpacity
+        style={styles.playerSearchTrigger}
+        activeOpacity={0.75}
+        onPress={() => setPlayerSearchOpen(true)}
+      >
+        <AppIcon name="jersey" size={15} color="#00E676" />
+        <Text style={styles.playerSearchText}>Tra cứu & So sánh Cầu thủ toàn giải...</Text>
+        <AppIcon name="search" size={14} color="#64748B" />
+      </TouchableOpacity>
+
+      {activeTab === 'STANDINGS' ? (
+        <StandingsScreen
+          onSelectTeam={(teamId, teamName, logoUrl) =>
+            pushRoute({ type: 'CLUB', teamId, teamName, logoUrl })
+          }
+        />
+      ) : (
+        <>
+          <MatchFilterBar
+            searchQuery={searchQuery}
+            onChangeSearch={setSearchQuery}
+            selectedLeague={selectedLeague}
+            onSelectLeague={setSelectedLeague}
+          />
+
+          {loadError && matches.length > 0 && (
+            <View style={styles.inlineErrorBanner}>
+              <Text style={styles.inlineErrorText}>{loadError}</Text>
+              <TouchableOpacity onPress={() => loadMatches(false)}>
+                <Text style={styles.inlineRetryText}>Thử lại</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {loading ? (
+            <ActivityIndicator size="large" color="#00E676" style={styles.loader} />
+          ) : loadError && matches.length === 0 ? (
+            <View style={styles.errorBox}>
+              <Text style={styles.errorText}>{loadError}</Text>
+              <TouchableOpacity
+                style={styles.retryBtn}
+                activeOpacity={0.75}
+                onPress={() => loadMatches(false)}
+              >
+                <Text style={styles.retryBtnText}>Thử lại</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <FlatList
+              data={filteredMatches}
+              keyExtractor={keyExtractor}
+              renderItem={renderMatchItem}
+              contentContainerStyle={styles.listContainer}
+              onRefresh={handleRefresh}
+              refreshing={refreshing}
+              keyboardShouldPersistTaps="handled"
+              initialNumToRender={10}
+              maxToRenderPerBatch={10}
+              windowSize={7}
+              removeClippedSubviews
+              ListEmptyComponent={
+                <Text style={styles.emptyText}>
+                  Không tìm thấy trận đấu phù hợp với bộ lọc hiện tại.
+                </Text>
+              }
+            />
+          )}
+        </>
+      )}
+
+      {playerSearchOpen && (
+        <PlayerSearchModal
+          visible={playerSearchOpen}
+          allMatches={matches}
+          onClose={() => setPlayerSearchOpen(false)}
+          onSelectPlayer={(p) => {
+            setPlayerSearchOpen(false);
+            pushRoute({
+              type: 'PLAYER',
+              player: {
+                id: Number(String(p.id).replace(/\D/g, '')) || 0,
+                name: p.name,
+                teamName: p.teamName,
+                number: p.number,
+                pos: p.pos,
+              },
+            });
+          }}
+        />
+      )}
+    </SafeAreaView>
+  );
+}
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <AuthProvider>
+        <AppContent />
+      </AuthProvider>
+    </SafeAreaProvider>
+  );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#121212' },
+  authContainer: { flex: 1, backgroundColor: '#111412' },
+  authLoadingContainer: {
+    flex: 1,
+    backgroundColor: '#111412',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  userBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    backgroundColor: '#181818',
+    borderBottomWidth: 1,
+    borderBottomColor: '#262626',
+  },
+  userEmailText: {
+    color: '#94A3B8',
+    fontSize: 12,
+    fontWeight: '600',
+    flex: 1,
+    marginRight: 12,
+  },
+  logoutBtn: {
+    backgroundColor: '#262626',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#333333',
+  },
+  logoutBtnText: {
+    color: '#FCA5A5',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  loginPromptBtn: {
+    backgroundColor: '#00E676',
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  loginPromptBtnText: {
+    color: '#0A140E',
+    fontSize: 11,
+    fontWeight: '800',
+  },
   playerSearchTrigger: {
     flexDirection: 'row',
     alignItems: 'center',
