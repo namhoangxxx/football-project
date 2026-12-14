@@ -1,17 +1,31 @@
 import React from 'react';
 import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 import {
   formatMatchStatusLabel,
   isCancelledOrPostponedStatus,
   isFinishedStatus,
   isLiveStatus,
 } from '../../constants/matchStatus';
+import { useFavorites } from '../../context/FavoritesContext';
 import { Match } from '../../types/football';
 
 interface MatchCardProps {
   item: Match;
   onPress: () => void;
+  onRequireAuth?: () => void;
 }
+
+const StarIcon = ({ filled }: { filled: boolean }) => (
+  <Svg width={17} height={17} viewBox="0 0 24 24" fill={filled ? '#FACC15' : 'none'}>
+    <Path
+      d="M12 2.5L14.9 8.4L21.4 9.3L16.7 13.9L17.8 20.4L12 17.3L6.2 20.4L7.3 13.9L2.6 9.3L9.1 8.4L12 2.5Z"
+      stroke={filled ? '#FACC15' : '#64748B'}
+      strokeWidth="1.8"
+      strokeLinejoin="round"
+    />
+  </Svg>
+);
 
 function formatDateTime(timeString?: string) {
   if (!timeString) return null;
@@ -33,12 +47,30 @@ function formatDateTime(timeString?: string) {
   };
 }
 
-const MatchCardComponent: React.FC<MatchCardProps> = ({ item, onPress }) => {
+const MatchCardComponent: React.FC<MatchCardProps> = ({
+  item,
+  onPress,
+  onRequireAuth,
+}) => {
+  const { isFavorite, toggleFavorite } = useFavorites();
   const isLive = isLiveStatus(item.status);
   const isFinished = isFinishedStatus(item.status);
   const isCancelledOrPostponed = isCancelledOrPostponedStatus(item.status);
   const statusLabel = formatMatchStatusLabel(item.status);
   const formatted = formatDateTime(item.match_time);
+
+  const matchId = String(item.event_id ?? item.id ?? '');
+  const favorited = matchId ? isFavorite('MATCH', matchId) : false;
+
+  const handleToggleFavorite = () => {
+    if (!matchId) return;
+    toggleFavorite(
+      'MATCH',
+      matchId,
+      `${item.home_team} vs ${item.away_team}`,
+      onRequireAuth
+    );
+  };
 
   return (
     <TouchableOpacity style={styles.card} activeOpacity={0.8} onPress={onPress}>
@@ -46,9 +78,18 @@ const MatchCardComponent: React.FC<MatchCardProps> = ({ item, onPress }) => {
         <Text style={styles.leagueText} numberOfLines={1}>
           {item.league || 'Giải đấu'}
         </Text>
-        {isFinished && formatted && (
-          <Text style={styles.dateText}>{formatted.dateStr}</Text>
-        )}
+        <View style={styles.topRight}>
+          {isFinished && formatted && (
+            <Text style={styles.dateText}>{formatted.dateStr}</Text>
+          )}
+          <TouchableOpacity
+            style={styles.favBtn}
+            onPress={handleToggleFavorite}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <StarIcon filled={favorited} />
+          </TouchableOpacity>
+        </View>
       </View>
 
       <View style={styles.matchRow}>
@@ -118,12 +159,13 @@ const MatchCardComponent: React.FC<MatchCardProps> = ({ item, onPress }) => {
 export const MatchCard = React.memo(
   MatchCardComponent,
   (prev, next) =>
-    prev.item === next.item ||
-    (prev.item.event_id === next.item.event_id &&
-      prev.item.status === next.item.status &&
-      prev.item.home_score === next.item.home_score &&
-      prev.item.away_score === next.item.away_score &&
-      prev.item.match_time === next.item.match_time)
+    prev.onRequireAuth === next.onRequireAuth &&
+    (prev.item === next.item ||
+      (prev.item.event_id === next.item.event_id &&
+        prev.item.status === next.item.status &&
+        prev.item.home_score === next.item.home_score &&
+        prev.item.away_score === next.item.away_score &&
+        prev.item.match_time === next.item.match_time))
 );
 
 const styles = StyleSheet.create({
@@ -149,7 +191,13 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
     flex: 1,
   },
-  dateText: { fontSize: 10.5, color: '#666666', marginLeft: 8 },
+  topRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  dateText: { fontSize: 10.5, color: '#666666' },
+  favBtn: { padding: 2 },
   matchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   teamContainer: { flex: 1, alignItems: 'center' },
   badge: { width: 34, height: 34, resizeMode: 'contain', marginBottom: 5 },

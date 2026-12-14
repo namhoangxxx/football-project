@@ -14,6 +14,7 @@ import { ClubSquadTab, SelectedPlayerPayload } from '../components/club/ClubSqua
 import { ClubStatsTab } from '../components/club/ClubStatsTab';
 import { AppIcon, IconName } from '../components/common/AppIcon';
 import { MatchCard } from '../components/common/MatchCard';
+import { useFavorites } from '../context/FavoritesContext';
 import { fetchClubMatchesFromSupabase } from '../services/footballApi';
 import { Match } from '../types/football';
 import { buildClubTimeline } from '../utils/matchTimeline';
@@ -25,6 +26,7 @@ interface ClubDetailProps {
   onBack: () => void;
   onSelectMatch: (match: Match) => void;
   onSelectPlayer: (player: SelectedPlayerPayload) => void;
+  onRequireAuth?: () => void;
 }
 
 type ClubTab = 'MATCHES' | 'STATS' | 'SQUAD';
@@ -42,7 +44,9 @@ export const ClubDetailScreen: React.FC<ClubDetailProps> = ({
   onBack,
   onSelectMatch,
   onSelectPlayer,
+  onRequireAuth,
 }) => {
+  const { isFavorite, toggleFavorite } = useFavorites();
   const [activeTab, setActiveTab] = useState<ClubTab>('MATCHES');
   const [matches, setMatches] = useState<Match[]>([]);
   const [loading, setLoading] = useState(true);
@@ -50,6 +54,13 @@ export const ClubDetailScreen: React.FC<ClubDetailProps> = ({
   const scrollViewRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const anchorYRef = useRef<number | null>(null);
   const userScrolledRef = useRef(false);
+
+  const isClubFavorited = teamId ? isFavorite('CLUB', teamId) : false;
+
+  const handleToggleClubFavorite = () => {
+    if (!teamId) return;
+    toggleFavorite('CLUB', teamId, teamName, onRequireAuth);
+  };
 
   useEffect(() => {
     let isMounted = true;
@@ -100,8 +111,24 @@ export const ClubDetailScreen: React.FC<ClubDetailProps> = ({
           <AppIcon name="back" size={18} color="#00E676" />
           <Text style={styles.backText}>Quay lại</Text>
         </TouchableOpacity>
-        <Text style={styles.headerTitle} numberOfLines={1}>Hồ sơ Câu lạc bộ</Text>
-        <View style={{ width: 72 }} />
+
+        <Text style={styles.headerTitle} numberOfLines={1}>
+          Hồ sơ Câu lạc bộ
+        </Text>
+
+        <View style={styles.followBtnWrap}>
+          {teamId ? (
+            <TouchableOpacity
+              style={[styles.followBtn, isClubFavorited && styles.followBtnActive]}
+              onPress={handleToggleClubFavorite}
+              activeOpacity={0.75}
+            >
+              <Text style={[styles.followBtnText, isClubFavorited && styles.followBtnTextActive]}>
+                {isClubFavorited ? '★ Theo dõi' : '☆ Theo dõi'}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
       </View>
 
       <ClubHeaderBanner teamId={teamId} teamName={teamName} logoUrl={logoUrl} matches={sortedMatches} />
@@ -152,7 +179,11 @@ export const ClubDetailScreen: React.FC<ClubDetailProps> = ({
                         <View style={styles.dividerLine} />
                       </View>
                     ) : null}
-                    <MatchCard item={item} onPress={() => onSelectMatch(item)} />
+                    <MatchCard
+                      item={item}
+                      onPress={() => onSelectMatch(item)}
+                      onRequireAuth={onRequireAuth}
+                    />
                   </View>
                 );
               })
@@ -185,9 +216,30 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#242424',
   },
-  backBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, width: 72 },
+  backBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, width: 84 },
   backText: { fontSize: 14, color: '#00E676', fontWeight: '600' },
   headerTitle: { fontSize: 15, fontWeight: '700', color: '#FFFFFF', flex: 1, textAlign: 'center' },
+  followBtnWrap: { width: 84, alignItems: 'flex-end' },
+  followBtn: {
+    backgroundColor: '#222624',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#333A36',
+  },
+  followBtnActive: {
+    backgroundColor: '#FACC1522',
+    borderColor: '#FACC15',
+  },
+  followBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#CBD5E1',
+  },
+  followBtnTextActive: {
+    color: '#FACC15',
+  },
   tabBar: {
     flexDirection: 'row',
     backgroundColor: '#1A1A1A',

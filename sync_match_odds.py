@@ -67,6 +67,9 @@ TEAM_ALIASES = {
     "wolverhampton": "wolverhampton wanderers",
     "spurs": "tottenham hotspur",
     "tottenham": "tottenham hotspur",
+    "madrid": "real madrid",
+    "sociedad": "real sociedad",
+    "betis": "real betis",
     "barca": "barcelona",
     "atleti": "atletico madrid",
     "atletico": "atletico madrid",
@@ -91,7 +94,6 @@ TEAM_ALIASES = {
     "santander": "racing santander",
 }
 
-# Tiết kiệm quota 500 credits/tháng: chỉ kích hoạt gọi The Odds API cho giải có trận trong 72h tới
 ODDS_API_WINDOW_HOURS = 72
 MIN_CREDIT_RESERVE = 15
 
@@ -139,7 +141,6 @@ def american_to_decimal(american: float | int | None) -> float | None:
 
 
 def load_team_map_entries() -> dict[int, dict]:
-    """Tải bảng team_map theo football_data_id để tận dụng espn_id và espn_name."""
     try:
         res = (
             supabase.table("team_map")
@@ -195,7 +196,19 @@ def parse_the_odds_event(
     book = bookmakers_sorted[0]
     markets = {m["key"]: m.get("outcomes") or [] for m in (book.get("markets") or [])}
 
-    row: dict = {"provider": book.get("title") or book.get("key") or "TheOddsAPI"}
+    # Khởi tạo đủ toàn bộ cột giống extract_espn_odds để tránh lỗi lệch key khi batch upsert
+    row: dict = {
+        "provider": book.get("title") or book.get("key") or "TheOddsAPI",
+        "handicap_line": None,
+        "home_handicap_odds": None,
+        "away_handicap_odds": None,
+        "goal_line": None,
+        "over_odds": None,
+        "under_odds": None,
+        "home_win_odds": None,
+        "draw_odds": None,
+        "away_win_odds": None,
+    }
     for o in markets.get("spreads", []):
         if match_any_name(home_candidates, o.get("name", "")):
             row["handicap_line"] = o.get("point")
@@ -210,15 +223,13 @@ def parse_the_odds_event(
         elif str(o.get("name", "")).lower() == "under":
             row["under_odds"] = o.get("price")
 
-    return row if any(k in row for k in ("handicap_line", "goal_line")) else None
+    return row if any(row[k] is not None for k in ("handicap_line", "goal_line")) else None
 
 
 def fetch_the_odds_by_league(sport_key: str) -> tuple[list[dict], int | None, bool]:
-    """Trả về (events, remaining_credits, exhausted_or_blocked)."""
     if not ODDS_API_KEY:
         return [], None, True
 
-    # Chỉ lấy 1 region (eu) & 2 markets (spreads, totals) -> chỉ tốn 2 credits/call (thay vì 6)
     url = f"https://api.the-odds-api.com/v4/sports/{sport_key}/odds"
     params = {
         "apiKey": ODDS_API_KEY,
@@ -360,7 +371,6 @@ def sync_match_odds(sync_all: bool = False):
         sport_key = ODDS_API_SPORTS.get(league)
 
         if not odds_api_blocked and sport_key:
-            # Chỉ tốn credit gọi API nếu giải đã có trong cache HOẶC có trận nằm trong cửa sổ đồng bộ
             if sport_key not in odds_api_cache and within_window:
                 events, _, blocked = fetch_the_odds_by_league(sport_key)
                 odds_api_cache[sport_key] = events
@@ -377,13 +387,22 @@ def sync_match_odds(sync_all: bool = False):
                     break
 
         slug = ESPN_SLUGS.get(league)
-        if not parsed and slug and m.get("match_time"):
-            date_ymd = m["match_time"][:10].replace("-", "")
-            cache_key = (slug, date_ymd)
-            if cache_key not in espn_cache:
-                espn_cache[cache_key] = fetch_espn_odds_for_date(slug, date_ymd)
-                time.sleep(0.25)
-            for ev in espn_cache[cache_key]:
+        if not parsed and slug and kickoff:
+            date_candidates = list(dict.fromkeys([
+                kickoff.strftime("%Y%m%d"),
+                (kickoff - timedelta(hours=5)).strftime("%Y%m%d"),
+            ]))
+            espn_events: list[dict] = []
+            for d_ymd in date_candidates:
+                cache_key = (slug, d_ymd)
+                if cache_key not in espn_cache:
+                    espn_cache[cache_key] = fetch_espn_odds_for_date(slug, d_ymd)
+                    time.sleep(0.25)
+                espn_events.extend(espn_cache[cache_key])
+
+            for ev in espn_events:
+                if not is_kickoff_close(ev.get("date"), kickoff):
+                    continue
                 comp = (ev.get("competitions") or [{}])[0]
                 competitors = comp.get("competitors") or []
                 comp_ids = {

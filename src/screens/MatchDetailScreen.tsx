@@ -16,6 +16,7 @@ import { MatchPredictionCard } from '../components/match/MatchPredictionCard';
 import { MatchScoreboard } from '../components/match/MatchScoreboard';
 import { MatchStatsTab } from '../components/match/MatchStatsTab';
 import { MatchTacticsTab } from '../components/match/MatchTacticsTab';
+import { MatchVoteCard } from '../components/match/MatchVoteCard';
 import { PostMatchAuditCard } from '../components/prediction/PostMatchAuditCard';
 import { PreMatchFormH2HTab } from '../components/prediction/PreMatchFormH2HTab';
 import { PreMatchPlayersTab } from '../components/prediction/PreMatchPlayersTab';
@@ -25,6 +26,7 @@ import {
   isFinishedStatus,
   isLiveStatus,
 } from '../constants/matchStatus';
+import { useFavorites } from '../context/FavoritesContext';
 import {
   getMatchEventsFromSupabase,
   getMatchLineupsFromSupabase,
@@ -41,6 +43,7 @@ interface MatchDetailProps {
   onBack: () => void;
   onSelectClub: (teamId: number, teamName: string, logoUrl?: string) => void;
   onSelectPlayer?: (player: SelectedPlayerPayload) => void;
+  onRequireAuth?: () => void;
 }
 
 type DetailTab = 'STATS' | 'TACTICS' | 'EVENTS' | 'LINEUPS';
@@ -66,7 +69,9 @@ export const MatchDetailScreen: React.FC<MatchDetailProps> = ({
   onBack,
   onSelectClub,
   onSelectPlayer,
+  onRequireAuth,
 }) => {
+  const { isFavorite, toggleFavorite } = useFavorites();
   const [activeTab, setActiveTab] = useState<DetailTab>('STATS');
   const [preMatchTab, setPreMatchTab] = useState<PreMatchTab>('PREDICTION');
   const [preMatchXg, setPreMatchXg] = useState<{ home: number; away: number }>({
@@ -86,6 +91,19 @@ export const MatchDetailScreen: React.FC<MatchDetailProps> = ({
 
   const isFinishedOrLive = isLiveStatus(match.status) || isFinishedStatus(match.status);
   const isCancelledOrPostponed = isCancelledOrPostponedStatus(match.status);
+
+  const matchId = String(match.event_id ?? match.id ?? '');
+  const isMatchFavorited = matchId ? isFavorite('MATCH', matchId) : false;
+
+  const handleToggleMatchFavorite = () => {
+    if (!matchId) return;
+    toggleFavorite(
+      'MATCH',
+      matchId,
+      `${match.home_team} vs ${match.away_team}`,
+      onRequireAuth
+    );
+  };
 
   const matchDate = match.match_time
     ? new Date(match.match_time).toLocaleDateString('vi-VN', {
@@ -153,10 +171,24 @@ export const MatchDetailScreen: React.FC<MatchDetailProps> = ({
           <AppIcon name="back" size={18} color="#00E676" />
           <Text style={styles.backText}>Quay lại</Text>
         </TouchableOpacity>
+
         <Text style={styles.headerTitle} numberOfLines={1}>
           {match.league || 'Chi tiết trận đấu'}
         </Text>
-        <View style={styles.headerSpacer} />
+
+        <View style={styles.favBtnWrap}>
+          {matchId ? (
+            <TouchableOpacity
+              style={[styles.favBtn, isMatchFavorited && styles.favBtnActive]}
+              onPress={handleToggleMatchFavorite}
+              activeOpacity={0.75}
+            >
+              <Text style={[styles.favBtnText, isMatchFavorited && styles.favBtnTextActive]}>
+                {isMatchFavorited ? '★ Đã lưu' : '☆ Lưu'}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
@@ -207,6 +239,7 @@ export const MatchDetailScreen: React.FC<MatchDetailProps> = ({
                     {isFinishedStatus(match.status) && (
                       <PostMatchAuditCard match={match} allMatches={allMatches} />
                     )}
+                    <MatchVoteCard match={match} onRequireAuth={onRequireAuth} />
                   </>
                 )}
                 {activeTab === 'TACTICS' && (
@@ -256,11 +289,14 @@ export const MatchDetailScreen: React.FC<MatchDetailProps> = ({
             </View>
 
             {preMatchTab === 'PREDICTION' && (
-              <MatchPredictionCard
-                match={match}
-                allMatches={allMatches}
-                onExpectedGoalsReady={handleExpectedGoalsReady}
-              />
+              <>
+                <MatchPredictionCard
+                  match={match}
+                  allMatches={allMatches}
+                  onExpectedGoalsReady={handleExpectedGoalsReady}
+                />
+                <MatchVoteCard match={match} onRequireAuth={onRequireAuth} />
+              </>
             )}
             {preMatchTab === 'FORM_H2H' && (
               <PreMatchFormH2HTab match={match} allMatches={allMatches} />
@@ -302,10 +338,30 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#242424',
   },
-  backBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, width: 74 },
+  backBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, width: 78 },
   backText: { color: '#00E676', fontSize: 14, fontWeight: '600' },
   headerTitle: { color: '#FFF', fontSize: 15, fontWeight: '700', flex: 1, textAlign: 'center' },
-  headerSpacer: { width: 74 },
+  favBtnWrap: { width: 78, alignItems: 'flex-end' },
+  favBtn: {
+    backgroundColor: '#222624',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#333A36',
+  },
+  favBtnActive: {
+    backgroundColor: '#FACC1522',
+    borderColor: '#FACC15',
+  },
+  favBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#CBD5E1',
+  },
+  favBtnTextActive: {
+    color: '#FACC15',
+  },
   content: { padding: 12 },
   tabBar: {
     flexDirection: 'row',
