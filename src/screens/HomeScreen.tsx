@@ -226,6 +226,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           onSelectTeam={(teamId, teamName, logoUrl) =>
             onSelectClub(teamId, teamName, logoUrl, activeTab)
           }
+          onSelectPlayer={(player) => onSelectPlayer(player, activeTab)}
         />
       ) : (
         <>

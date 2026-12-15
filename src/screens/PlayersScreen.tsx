@@ -25,353 +25,376 @@ import { matchesSearchTokens } from '../utils/textNormalize';
 
 export interface PlayersScreenProps {
   onSelectPlayer?: (player: SelectedPlayerPayload) => void;
+  selectedLeague?: string;
+  onLeagueChange?: (leagueCode: string) => void;
+  hideLeagueSelector?: boolean;
 }
 
-export const PlayersScreen: React.FC<PlayersScreenProps> = ({ onSelectPlayer }) => {
-  const [selectedLeague, setSelectedLeague] = useState<string>('PL');
-  const [sortMode, setSortMode] = useState<PlayerSortMode>('GOALS');
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [rawEntries, setRawEntries] = useState<PlayerLeaderboardEntry[]>([]);
-  const [dataSource, setDataSource] = useState<'FOOTBALL_DATA' | 'SUPABASE_AGGREGATED'>('FOOTBALL_DATA');
-  const [seasonLabel, setSeasonLabel] = useState<string>('Mùa giải 2024/2025');
-  const [sourceNotice, setSourceNotice] = useState<string | undefined>();
-  const [loading, setLoading] = useState<boolean>(true);
-  const [refreshing, setRefreshing] = useState<boolean>(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  // Ref theo dõi league đang được chọn để chặn race condition khi đổi giải liên tục
-  const activeLeagueRef = useRef<string>(selectedLeague);
-
-  const loadData = useCallback(async (leagueCode: string, force = false) => {
-    activeLeagueRef.current = leagueCode;
-    if (force) {
-      setRefreshing(true);
-    } else {
-      setLoading(true);
-    }
-    setErrorMessage(null);
-
-    try {
-      const res = await fetchPlayerLeaderboard(leagueCode, force);
-
-      // Nếu người dùng đã chuyển sang giải khác trước khi request này hoàn thành, bỏ qua
-      if (activeLeagueRef.current !== leagueCode) {
-        return;
-      }
-
-      setSeasonLabel(res.seasonLabel || 'Mùa giải hiện tại');
-      setSourceNotice(res.sourceNotice);
-      if (res.source) {
-        setDataSource(res.source);
-      }
-
-      if (res.error && res.entries.length === 0) {
-        setErrorMessage(res.error);
-        setRawEntries([]);
-      } else {
-        setRawEntries(res.entries);
-        setErrorMessage(null);
-      }
-    } catch (err: any) {
-      if (activeLeagueRef.current === leagueCode) {
-        setErrorMessage('Không thể tải dữ liệu xếp hạng cầu thủ. Vui lòng thử lại.');
-      }
-    } finally {
-      if (activeLeagueRef.current === leagueCode) {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    loadData(selectedLeague, false);
-  }, [selectedLeague, loadData]);
-
-  const handleRefresh = () => {
-    loadData(selectedLeague, true);
-  };
-
-  // Lọc theo từ khóa tìm kiếm (tên cầu thủ hoặc CLB không dấu) và sắp xếp
-  const displayedEntries = useMemo(() => {
-    let list = rawEntries;
-
-    if (searchQuery.trim().length > 0) {
-      list = list.filter((p) =>
-        matchesSearchTokens([p.name, p.teamName], searchQuery)
-      );
-    }
-
-    return sortPlayerLeaderboard(list, sortMode);
-  }, [rawEntries, searchQuery, sortMode]);
-
-  const renderHeader = () => {
-    const statTitle =
-      sortMode === 'GOALS'
-        ? 'Bàn thắng'
-        : sortMode === 'ASSISTS'
-        ? 'Kiến tạo'
-        : 'Bàn / trận';
-
-    return (
-      <View style={styles.tableHeader}>
-        <Text style={[styles.headerCell, styles.rankCol]}>#</Text>
-        <Text style={[styles.headerCell, styles.nameCol]}>Cầu thủ & CLB</Text>
-        <View style={styles.statCol}>
-          <Text style={[styles.headerCell, styles.activeHeaderCell]}>
-            {statTitle}
-          </Text>
-        </View>
-      </View>
-    );
-  };
-
-  const renderPlayerItem = ({
-    item,
-    index,
-  }: {
-    item: PlayerLeaderboardEntry;
-    index: number;
+  export const PlayersScreen: React.FC<PlayersScreenProps> = ({
+    onSelectPlayer,
+    selectedLeague: controlledLeague,
+    onLeagueChange,
+    hideLeagueSelector = false,
   }) => {
-    // Nếu sắp theo Bàn/trận mà thiếu mẫu số ra sân: hiển thị "—" và không gán thứ hạng
-    const isRatioMode = sortMode === 'RATIO';
-    const hasRatio = item.goalsPerMatch != null;
-    const rankLabel = isRatioMode && !hasRatio ? '—' : String(index + 1);
-
-    const isTop1 = index === 0 && (!isRatioMode || hasRatio);
-    const isTop2 = index === 1 && (!isRatioMode || hasRatio);
-    const isTop3 = index === 2 && (!isRatioMode || hasRatio);
-
-    const ratioDisplay =
-      item.goalsPerMatch != null ? item.goalsPerMatch.toFixed(2) : '—';
-    const assistsDisplay = item.assists != null ? item.assists : '—';
-
-    return (
-      <TouchableOpacity
-        style={styles.tableRow}
-        activeOpacity={0.7}
-        onPress={() =>
-          onSelectPlayer?.({
-            id: item.id,
-            idSource: dataSource === 'FOOTBALL_DATA' ? 'FOOTBALL_DATA' : 'ESPN',
-            name: item.name,
-            teamName: item.teamName,
-            teamLogoUrl: item.teamCrest,
-            number: item.number ?? 0,
-            pos: normalizePositionCode(item.position),
-          })
+    const [internalLeague, setInternalLeague] = useState<string>('PL');
+    const selectedLeague = controlledLeague ?? internalLeague;
+    const setSelectedLeague = useCallback(
+      (leagueCode: string) => {
+        if (controlledLeague === undefined) {
+          setInternalLeague(leagueCode);
         }
-      >
-        {/* Cột thứ hạng */}
-        <View style={styles.rankCol}>
-          {isTop1 ? (
-            <View style={[styles.rankBadge, styles.top1Badge]}>
-              <Text style={styles.rankTextTop}>1</Text>
-            </View>
-          ) : isTop2 ? (
-            <View style={[styles.rankBadge, styles.top2Badge]}>
-              <Text style={styles.rankTextTop}>2</Text>
-            </View>
-          ) : isTop3 ? (
-            <View style={[styles.rankBadge, styles.top3Badge]}>
-              <Text style={styles.rankTextTop}>3</Text>
-            </View>
-          ) : (
-            <Text style={styles.rankTextNormal}>{rankLabel}</Text>
-          )}
-        </View>
+        onLeagueChange?.(leagueCode);
+      },
+      [controlledLeague, onLeagueChange]
+    );
+    const [sortMode, setSortMode] = useState<PlayerSortMode>('GOALS');
+    const [searchQuery, setSearchQuery] = useState<string>('');
+    const [rawEntries, setRawEntries] = useState<PlayerLeaderboardEntry[]>([]);
+    const [dataSource, setDataSource] = useState<'FOOTBALL_DATA' | 'SUPABASE_AGGREGATED'>('FOOTBALL_DATA');
+    const [seasonLabel, setSeasonLabel] = useState<string>('Mùa giải 2024/2025');
+    const [sourceNotice, setSourceNotice] = useState<string | undefined>();
+    const [loading, setLoading] = useState<boolean>(true);
+    const [refreshing, setRefreshing] = useState<boolean>(false);
+    const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-        {/* Tên cầu thủ & CLB */}
-        <View style={styles.nameCol}>
-          <Text style={styles.playerName} numberOfLines={1}>
-            {item.name}
-          </Text>
-          <View style={styles.teamSubRow}>
-            {item.teamCrest ? (
-              <Image source={{ uri: item.teamCrest }} style={styles.teamCrest} />
-            ) : null}
-            <Text style={styles.teamName} numberOfLines={1}>
-              {item.teamName}
-              {item.playedMatches != null && item.playedMatches > 0
-                ? ` • ${item.playedMatches} trận`
-                : ''}
+    // Ref theo dõi league đang được chọn để chặn race condition khi đổi giải liên tục
+    const activeLeagueRef = useRef<string>(selectedLeague);
+
+    const loadData = useCallback(async (leagueCode: string, force = false) => {
+      activeLeagueRef.current = leagueCode;
+      if (force) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
+      setErrorMessage(null);
+
+      try {
+        const res = await fetchPlayerLeaderboard(leagueCode, force);
+
+        // Nếu người dùng đã chuyển sang giải khác trước khi request này hoàn thành, bỏ qua
+        if (activeLeagueRef.current !== leagueCode) {
+          return;
+        }
+
+        setSeasonLabel(res.seasonLabel || 'Mùa giải hiện tại');
+        setSourceNotice(res.sourceNotice);
+        if (res.source) {
+          setDataSource(res.source);
+        }
+
+        if (res.error && res.entries.length === 0) {
+          setErrorMessage(res.error);
+          setRawEntries([]);
+        } else {
+          setRawEntries(res.entries);
+          setErrorMessage(null);
+        }
+      } catch (err: any) {
+        if (activeLeagueRef.current === leagueCode) {
+          setErrorMessage('Không thể tải dữ liệu xếp hạng cầu thủ. Vui lòng thử lại.');
+        }
+      } finally {
+        if (activeLeagueRef.current === leagueCode) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    }, []);
+
+    useEffect(() => {
+      loadData(selectedLeague, false);
+    }, [selectedLeague, loadData]);
+
+    const handleRefresh = () => {
+      loadData(selectedLeague, true);
+    };
+
+    // Lọc theo từ khóa tìm kiếm (tên cầu thủ hoặc CLB không dấu) và sắp xếp
+    const displayedEntries = useMemo(() => {
+      let list = rawEntries;
+
+      if (searchQuery.trim().length > 0) {
+        list = list.filter((p) =>
+          matchesSearchTokens([p.name, p.teamName], searchQuery)
+        );
+      }
+
+      return sortPlayerLeaderboard(list, sortMode);
+    }, [rawEntries, searchQuery, sortMode]);
+
+    const renderHeader = () => {
+      const statTitle =
+        sortMode === 'GOALS'
+          ? 'Bàn thắng'
+          : sortMode === 'ASSISTS'
+            ? 'Kiến tạo'
+            : 'Bàn / trận';
+
+      return (
+        <View style={styles.tableHeader}>
+          <Text style={[styles.headerCell, styles.rankCol]}>#</Text>
+          <Text style={[styles.headerCell, styles.nameCol]}>Cầu thủ & CLB</Text>
+          <View style={styles.statCol}>
+            <Text style={[styles.headerCell, styles.activeHeaderCell]}>
+              {statTitle}
             </Text>
           </View>
         </View>
+      );
+    };
 
-        {/* Chỉ hiển thị duy nhất chỉ số của chế độ đang chọn */}
-        <View style={styles.statCol}>
-          {sortMode === 'GOALS' ? (
-            <View style={styles.activePill}>
-              <Text style={styles.activeStatValue}>{item.goals}</Text>
-            </View>
-          ) : sortMode === 'ASSISTS' ? (
-            <View style={styles.activePill}>
-              <Text
-                style={[
-                  styles.activeStatValue,
-                  item.assists == null && styles.missingValue,
-                ]}
-              >
-                {assistsDisplay}
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.activePill}>
-              <Text
-                style={[
-                  styles.activeStatValue,
-                  styles.ratioValue,
-                  !hasRatio && styles.missingValue,
-                ]}
-              >
-                {ratioDisplay}
-              </Text>
-            </View>
-          )}
-        </View>
-      </TouchableOpacity>
-    );
-  };
+    const renderPlayerItem = ({
+      item,
+      index,
+    }: {
+      item: PlayerLeaderboardEntry;
+      index: number;
+    }) => {
+      // Nếu sắp theo Bàn/trận mà thiếu mẫu số ra sân: hiển thị "—" và không gán thứ hạng
+      const isRatioMode = sortMode === 'RATIO';
+      const hasRatio = item.goalsPerMatch != null;
+      const rankLabel = isRatioMode && !hasRatio ? '—' : String(index + 1);
 
-  return (
-    <View style={styles.container}>
-      {/* Bộ chọn giải đấu (cuộn ngang) */}
-      <View style={styles.leagueBar}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.leagueScroll}
+      const isTop1 = index === 0 && (!isRatioMode || hasRatio);
+      const isTop2 = index === 1 && (!isRatioMode || hasRatio);
+      const isTop3 = index === 2 && (!isRatioMode || hasRatio);
+
+      const ratioDisplay =
+        item.goalsPerMatch != null ? item.goalsPerMatch.toFixed(2) : '—';
+      const assistsDisplay = item.assists != null ? item.assists : '—';
+
+      return (
+        <TouchableOpacity
+          style={styles.tableRow}
+          activeOpacity={0.7}
+          onPress={() =>
+            onSelectPlayer?.({
+              id: item.id,
+              idSource: dataSource === 'FOOTBALL_DATA' ? 'FOOTBALL_DATA' : 'ESPN',
+              name: item.name,
+              teamName: item.teamName,
+              teamLogoUrl: item.teamCrest,
+              number: item.number ?? 0,
+              pos: normalizePositionCode(item.position),
+            })
+          }
         >
-          {PLAYER_LEAGUES.map((league) => {
-            const isActive = selectedLeague === league.id;
-            return (
-              <TouchableOpacity
-                key={league.id}
-                style={[styles.leagueChip, isActive && styles.activeLeagueChip]}
-                onPress={() => setSelectedLeague(league.id)}
-              >
+          {/* Cột thứ hạng */}
+          <View style={styles.rankCol}>
+            {isTop1 ? (
+              <View style={[styles.rankBadge, styles.top1Badge]}>
+                <Text style={styles.rankTextTop}>1</Text>
+              </View>
+            ) : isTop2 ? (
+              <View style={[styles.rankBadge, styles.top2Badge]}>
+                <Text style={styles.rankTextTop}>2</Text>
+              </View>
+            ) : isTop3 ? (
+              <View style={[styles.rankBadge, styles.top3Badge]}>
+                <Text style={styles.rankTextTop}>3</Text>
+              </View>
+            ) : (
+              <Text style={styles.rankTextNormal}>{rankLabel}</Text>
+            )}
+          </View>
+
+          {/* Tên cầu thủ & CLB */}
+          <View style={styles.nameCol}>
+            <Text style={styles.playerName} numberOfLines={1}>
+              {item.name}
+            </Text>
+            <View style={styles.teamSubRow}>
+              {item.teamCrest ? (
+                <Image source={{ uri: item.teamCrest }} style={styles.teamCrest} />
+              ) : null}
+              <Text style={styles.teamName} numberOfLines={1}>
+                {item.teamName}
+                {item.playedMatches != null && item.playedMatches > 0
+                  ? ` • ${item.playedMatches} trận`
+                  : ''}
+              </Text>
+            </View>
+          </View>
+
+          {/* Chỉ hiển thị duy nhất chỉ số của chế độ đang chọn */}
+          <View style={styles.statCol}>
+            {sortMode === 'GOALS' ? (
+              <View style={styles.activePill}>
+                <Text style={styles.activeStatValue}>{item.goals}</Text>
+              </View>
+            ) : sortMode === 'ASSISTS' ? (
+              <View style={styles.activePill}>
                 <Text
-                  style={[styles.leagueText, isActive && styles.activeLeagueText]}
+                  style={[
+                    styles.activeStatValue,
+                    item.assists == null && styles.missingValue,
+                  ]}
                 >
-                  {league.name}
+                  {assistsDisplay}
                 </Text>
-              </TouchableOpacity>
-            );
-          })}
+              </View>
+            ) : (
+              <View style={styles.activePill}>
+                <Text
+                  style={[
+                    styles.activeStatValue,
+                    styles.ratioValue,
+                    !hasRatio && styles.missingValue,
+                  ]}
+                >
+                  {ratioDisplay}
+                </Text>
+              </View>
+            )}
+          </View>
+        </TouchableOpacity>
+      );
+    };
+
+    return (
+      <View style={styles.container}>
+        {/* Bộ chọn giải đấu (cuộn ngang) */}
+      {!hideLeagueSelector && (
+        <View style={styles.leagueBar}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.leagueScroll}
+          >
+            {PLAYER_LEAGUES.map((league) => {
+              const isActive = selectedLeague === league.id;
+              return (
+                <TouchableOpacity
+                  key={league.id}
+                  style={[styles.leagueChip, isActive && styles.activeLeagueChip]}
+                  onPress={() => setSelectedLeague(league.id)}
+                >
+                  <Text
+                    style={[styles.leagueText, isActive && styles.activeLeagueText]}
+                  >
+                    {league.name}
+                  </Text>
+                </TouchableOpacity>
+          );
+            })}
         </ScrollView>
       </View>
+    )
+  }
 
-      {/* Thanh tìm kiếm cầu thủ hoặc CLB */}
-      <View style={styles.searchBar}>
-        <AppIcon name="search" size={14} color="#777" />
-        <TextInput
-          style={styles.searchInput}
-          placeholder="Tìm cầu thủ hoặc CLB..."
-          placeholderTextColor="#777"
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-          autoCapitalize="none"
-          autoCorrect={false}
-          clearButtonMode="while-editing"
-        />
-        {searchQuery.length > 0 && (
-          <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-            <AppIcon name="close" size={14} color="#94A3B8" />
-          </TouchableOpacity>
-        )}
-      </View>
+  {/* Thanh tìm kiếm cầu thủ hoặc CLB */ }
+  <View style={styles.searchBar}>
+    <AppIcon name="search" size={14} color="#777" />
+    <TextInput
+      style={styles.searchInput}
+      placeholder="Tìm cầu thủ hoặc CLB..."
+      placeholderTextColor="#777"
+      value={searchQuery}
+      onChangeText={setSearchQuery}
+      autoCapitalize="none"
+      autoCorrect={false}
+      clearButtonMode="while-editing"
+    />
+    {searchQuery.length > 0 && (
+      <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+        <AppIcon name="close" size={14} color="#94A3B8" />
+      </TouchableOpacity>
+    )}
+  </View>
 
-      {/* Thanh điều khiển sắp xếp & Thông tin mùa giải */}
-      <View style={styles.controlHeader}>
-        <View style={styles.seasonInfoRow}>
-          <Text style={styles.seasonText}>📅 {seasonLabel}</Text>
-          {sourceNotice ? (
-            <Text style={styles.sourceNoticeText} numberOfLines={1}>
-              {sourceNotice}
-            </Text>
-          ) : null}
-        </View>
-
-        <View style={styles.sortButtonsRow}>
-          <Text style={styles.sortLabel}>Xếp theo:</Text>
-          <TouchableOpacity
-            style={[styles.sortBtn, sortMode === 'GOALS' && styles.activeSortBtn]}
-            onPress={() => setSortMode('GOALS')}
-          >
-            <Text
-              style={[styles.sortBtnText, sortMode === 'GOALS' && styles.activeSortBtnText]}
-            >
-              ⚽ Bàn thắng
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.sortBtn, sortMode === 'ASSISTS' && styles.activeSortBtn]}
-            onPress={() => setSortMode('ASSISTS')}
-          >
-            <Text
-              style={[styles.sortBtnText, sortMode === 'ASSISTS' && styles.activeSortBtnText]}
-            >
-              🎯 Kiến tạo
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.sortBtn, sortMode === 'RATIO' && styles.activeSortBtn]}
-            onPress={() => setSortMode('RATIO')}
-          >
-            <Text
-              style={[styles.sortBtnText, sortMode === 'RATIO' && styles.activeSortBtnText]}
-            >
-              ⚡ Bàn/trận
-            </Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      {/* Nội dung danh sách / Trạng thái loading / Lỗi */}
-      {loading ? (
-        <View style={styles.centerBox}>
-          <ActivityIndicator size="large" color="#00E676" />
-          <Text style={styles.loadingText}>Đang tải xếp hạng cầu thủ...</Text>
-        </View>
-      ) : errorMessage ? (
-        <View style={styles.errorBox}>
-          <AppIcon name="alert" size={24} color="#FF5252" />
-          <Text style={styles.errorText}>{errorMessage}</Text>
-          <TouchableOpacity
-            style={styles.retryButton}
-            onPress={() => loadData(selectedLeague, true)}
-          >
-            <Text style={styles.retryText}>Thử lại</Text>
-          </TouchableOpacity>
-        </View>
-      ) : (
-        <FlatList
-          data={displayedEntries}
-          keyExtractor={(item) => String(item.id)}
-          ListHeaderComponent={renderHeader}
-          stickyHeaderIndices={[0]}
-          renderItem={renderPlayerItem}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={handleRefresh}
-              tintColor="#00E676"
-            />
-          }
-          ListEmptyComponent={
-            <View style={styles.emptyContainer}>
-              <Text style={styles.emptyText}>
-                {searchQuery.trim().length > 0
-                  ? 'Không tìm thấy cầu thủ phù hợp với từ khóa.'
-                  : 'Chưa có dữ liệu bảng xếp hạng cho giải đấu này.'}
-              </Text>
-            </View>
-          }
-          contentContainerStyle={styles.listContent}
-        />
-      )}
+  {/* Thanh điều khiển sắp xếp & Thông tin mùa giải */ }
+  <View style={styles.controlHeader}>
+    <View style={styles.seasonInfoRow}>
+      <Text style={styles.seasonText}>📅 {seasonLabel}</Text>
+      {sourceNotice ? (
+        <Text style={styles.sourceNoticeText} numberOfLines={1}>
+          {sourceNotice}
+        </Text>
+      ) : null}
     </View>
+
+    <View style={styles.sortButtonsRow}>
+      <Text style={styles.sortLabel}>Xếp theo:</Text>
+      <TouchableOpacity
+        style={[styles.sortBtn, sortMode === 'GOALS' && styles.activeSortBtn]}
+        onPress={() => setSortMode('GOALS')}
+      >
+        <Text
+          style={[styles.sortBtnText, sortMode === 'GOALS' && styles.activeSortBtnText]}
+        >
+          ⚽ Bàn thắng
+        </Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        style={[styles.sortBtn, sortMode === 'ASSISTS' && styles.activeSortBtn]}
+        onPress={() => setSortMode('ASSISTS')}
+      >
+        <Text
+          style={[styles.sortBtnText, sortMode === 'ASSISTS' && styles.activeSortBtnText]}
+        >
+          🎯 Kiến tạo
+        </Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        style={[styles.sortBtn, sortMode === 'RATIO' && styles.activeSortBtn]}
+        onPress={() => setSortMode('RATIO')}
+      >
+        <Text
+          style={[styles.sortBtnText, sortMode === 'RATIO' && styles.activeSortBtnText]}
+        >
+          ⚡ Bàn/trận
+        </Text>
+      </TouchableOpacity>
+    </View>
+  </View>
+
+  {/* Nội dung danh sách / Trạng thái loading / Lỗi */ }
+  {
+    loading ? (
+      <View style={styles.centerBox}>
+        <ActivityIndicator size="large" color="#00E676" />
+        <Text style={styles.loadingText}>Đang tải xếp hạng cầu thủ...</Text>
+      </View>
+    ) : errorMessage ? (
+      <View style={styles.errorBox}>
+        <AppIcon name="alert" size={24} color="#FF5252" />
+        <Text style={styles.errorText}>{errorMessage}</Text>
+        <TouchableOpacity
+          style={styles.retryButton}
+          onPress={() => loadData(selectedLeague, true)}
+        >
+          <Text style={styles.retryText}>Thử lại</Text>
+        </TouchableOpacity>
+      </View>
+    ) : (
+      <FlatList
+        data={displayedEntries}
+        keyExtractor={(item) => String(item.id)}
+        ListHeaderComponent={renderHeader}
+        stickyHeaderIndices={[0]}
+        renderItem={renderPlayerItem}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            tintColor="#00E676"
+          />
+        }
+        ListEmptyComponent={
+          <View style={styles.emptyContainer}>
+            <Text style={styles.emptyText}>
+              {searchQuery.trim().length > 0
+                ? 'Không tìm thấy cầu thủ phù hợp với từ khóa.'
+                : 'Chưa có dữ liệu bảng xếp hạng cho giải đấu này.'}
+            </Text>
+          </View>
+        }
+        contentContainerStyle={styles.listContent}
+      />
+    )
+  }
+    </View >
   );
 };
 

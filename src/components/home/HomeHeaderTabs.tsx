@@ -2,7 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { AppIcon, IconName } from '../common/AppIcon';
 
-export type HomeTabType = 'LIVE' | 'UPCOMING' | 'FINISHED' | 'STANDINGS' | 'PLAYERS';
+export type HomeTabType = 'LIVE' | 'UPCOMING' | 'FINISHED' | 'STANDINGS';
 
 interface HomeHeaderTabsProps {
   activeTab: HomeTabType;
@@ -20,7 +20,6 @@ export const HomeHeaderTabs: React.FC<HomeHeaderTabsProps> = ({
     { key: 'UPCOMING', label: 'Sắp đá', icon: 'calendar' },
     { key: 'FINISHED', label: 'Kết quả', icon: 'check' },
     { key: 'STANDINGS', label: 'BXH', icon: 'trophy' },
-    { key: 'PLAYERS', label: 'Cầu thủ', icon: 'jersey' },
   ];
 
   return (
